@@ -301,6 +301,19 @@ class BaseflowAssimilation(_ArtifactModel):
     comment: str = ""
 
 
+class PiezoRainCorrection(_ArtifactModel):
+    """The rain gauge's over-read, corrected for readings taken before its gains were set
+    (``rain_correction``). The gateway applies ``device_gains`` by instantaneous rain rate (piezo
+    bands < 4, 10, 30, 60 and > 60 mm/h) from ``applies_before`` on; earlier readings are
+    raw. Stored hourly totals carry no rate, so an earlier hour is scaled by the gains' average
+    effect at that hourly total: ``hourly_gain_by_total_in`` is ``[upper_in, gain]`` pairs,
+    ascending, the last with ``None`` (no upper bound)."""
+    applies_before: datetime
+    device_gains: list[float]
+    hourly_gain_by_total_in: list[tuple[float | None, float]]
+    comment: str = ""
+
+
 class DeepZone(_ArtifactModel):
     """The deep zone between the soil bucket and the groundwater store (``model.m8_deep_zone``):
     percolation refills it before recharging groundwater, and deep roots draw it down for the
@@ -376,6 +389,8 @@ class Artifact(_ArtifactModel):
     baseflow_assimilation: BaseflowAssimilation | None = None
     # None -> no deep zone: percolation recharges groundwater directly.
     deep_zone: DeepZone | None = None
+    # None -> rain readings are used as recorded.
+    piezo_rain_correction: PiezoRainCorrection | None = None
     # None -> the live forecast always uses the point forecast's synthetic band.
     ensemble_rain: EnsembleRain | None = None
     # None -> the live reading is the 30-min median everywhere.

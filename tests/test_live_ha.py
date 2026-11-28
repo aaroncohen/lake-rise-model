@@ -18,6 +18,13 @@ from lake_rise.sources.live_ha import (
 # Backtest-specific mock handler (lake history + rain history)
 # ---------------------------------------------------------------------------
 
+@pytest.fixture
+def art(art):
+    """These tests are about how HA's accumulator becomes hourly rain, so they run without the
+    gauge's pre-gain correction (``rain_correction``; tested in test_rain_correction)."""
+    return art.model_copy(update={"piezo_rain_correction": None})
+
+
 def _backtest_handler(request: httpx.Request) -> httpx.Response:
     """Handler that returns lake-depth history for the lake sensor and rain
     accumulator history for the rain sensor."""

@@ -2274,9 +2274,36 @@ carry the over-read; and the subsurface calibrations (`PERC_coeff`, `deep_zone`,
 2026-11-28 `LZSN_in` / `LZETP` / ET change) were fitted on inflated rain. They need re-deriving
 once the rain is corrected.
 
+### 2026-11-28 — Rain gauge gains set; earlier readings corrected (not yet deployed)
+
+**Gains set on the gateway** at 2026-11-27 23:50 PST (read back from `get_piezo_rain`):
+Rain1–Rain5 = 0.70 / 0.60 / 0.55 / 0.55 / 0.55. Ecowitt's bands are by the sensor's
+instantaneous rate: < 0.157 / 0.393 / 1.181 / 2.362 in/h and above (4 / 10 / 30 / 60 mm/h;
+confirmed in the app). Fitted on Nov 6–27, where the minute record gives each update's rate: our
+rain split 34 / 30 / 29 / 6 / 2 % across the bands, and a per-band fit gave ~0.63 / 0.59 / 0.44
+against Brightwater and ~0.54 / 0.66 / 0.39 against the three-gauge mean (bands 3–5 pooled; weakly
+separated). Bands 4–5 hold < 8 % of the rain and are set equal to band 3. On November the set
+works out to 0.61, matching Brightwater (0.60).
+
+**Earlier readings** (`piezo_rain_correction`, `rain_correction`): stored hours have no rate, so
+an hour read before the cutover is scaled by the gains' average effect at its hourly total (0.69
+under 0.02 in, 0.67, 0.66, 0.62, and 0.58 above 0.2 in). Applied where HA rain enters
+(`sources.live_ha`: trailing rain, lake filter, backtest/capture, the archive append and the
+statistics backfill) and once to the stored archive (`lake-rise correct-archive-rain`, refuses a
+second run). On the NAS copy: 807 hours, 33.14 → 21.02 in (Brightwater 20.66 over the same span).
+
+**Effect on the current calibration (corrected archive, not deployed):** storms close (9-storm
+mean |end| 0.105 → 0.080 ft, Nov 24 +0.34 → +0.11), but the model now runs dry: June 13
+3.18 → 1.90 cfs (target 3.10) and the multi-week runs end 0.17–0.25 ft low. The 2026-11-28 ET /
+`LZSN_in` change and `PERC_coeff` were absorbing rain that never fell. **Re-derive them on the
+corrected rain before deploying**, then refit `calibration_by_day` against the corrected gauge.
+
+Until deployed, the live service mixes raw rain (before the cutover) with corrected rain (after
+it), so new rain reads ~0.6× against a calibration fitted to raw readings.
+
 ## Structural findings & open items
 
-- **Rain gauge over-reads (top open item, 2026-11-28).** The `gw3000b` piezo reads ~1.4–2× the
+- **Rain gauge over-reads (top open item, 2026-11-28; gains set and correction built, recalibration pending).** The `gw3000b` piezo reads ~1.4–2× the
   county's Cottage Lake and Hollywood Hill gauges (entry above). Decide the fix (the piezo's gain,
   the county gauge as the rain source, or a correction), then refit `calibration_by_day` and
   re-derive the subsurface calibrations on corrected rain.

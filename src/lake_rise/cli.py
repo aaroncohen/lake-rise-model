@@ -705,6 +705,26 @@ def alerts_replay(
                f"{differ} differ, {lower} lower")
 
 
+@app.command("correct-archive-rain")
+def correct_archive_rain(
+    apply: bool = typer.Option(False, "--apply", help="Write the corrected shards (else a preview)."),
+    archive_dir: str = typer.Option(None, "--archive-dir", help="Archive directory (else the default)."),
+    artifact: str = typer.Option(None, help="Path to model artifact JSON."),
+):
+    """Scale the archived rain read before the gauge's gains were set (``piezo_rain_correction``),
+    once. Without ``--apply`` it only reports what would change."""
+    from . import rain_correction
+
+    try:
+        r = rain_correction.correct_archive(_art(artifact), archive_dir, apply=apply)
+    except (RuntimeError, ValueError) as exc:
+        typer.echo(f"Not applied: {exc}")
+        raise typer.Exit(code=1)
+    verb = "Corrected" if r["applied"] else "Would correct"
+    typer.echo(f"{verb} {r['hours']} rain hours in {r['files']} day files: "
+               f"{r['raw_in']} in -> {r['corrected_in']} in")
+
+
 @app.command("spillway-drawing")
 def spillway_drawing(
     out: str = typer.Option("docs/spillway-elevation.svg", "--out", help="SVG file to write."),

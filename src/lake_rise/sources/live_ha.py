@@ -37,6 +37,7 @@ from ..lake_filter import (
 )
 from ..observed import OBSERVED_AVERAGE_MINUTES, GaugeObservation
 from ..predict import spinup_to_state
+from ..rain_correction import correct_hourly
 from .snapshot import Snapshot, bundle_from_snapshot
 
 log = logging.getLogger("lake_rise.live_ha")
@@ -494,7 +495,9 @@ class LiveHASource:
             states = []                    # degrade, don't crash the whole prediction
         if not any(v is not None for _, v in states):
             return [0.0] * len(hour_grid(start, now)), True
-        hourly = rain_hourly_from_daily_accumulator(states, start, now)
+        # Readings from before the gauge's gains were set are corrected (rain_correction).
+        hourly = correct_hourly(self.art, hour_grid(start, now),
+                                rain_hourly_from_daily_accumulator(states, start, now))
         gaps = _rain_gap_hours(states, start, hourly)
         return [0.0 if r is None else r for r in hourly], gaps >= RAIN_GAP_DEGRADED_HOURS
 
@@ -706,7 +709,9 @@ class LiveHASource:
         # Hourly rain through the hour ending at `hour`, then the current hour's rise so far
         # (None when the accumulator was unavailable, or the gauge has stopped reporting: wet, P4).
         rain_states = [(t, _number(v)) for t, v in hist[self.cfg.rain_sensor]]
-        *hourly, partial = rain_hourly_from_daily_accumulator(rain_states, start, hour + timedelta(hours=1))
+        *hourly, partial = correct_hourly(
+            self.art, hour_grid(start, hour + timedelta(hours=1)),
+            rain_hourly_from_daily_accumulator(rain_states, start, hour + timedelta(hours=1)))
         if _state_age_hours(self._get_state(self.cfg.rain_sensor), now) > self.cfg.lake_stale_minutes / 60:
             partial = None
         return estimate_lake(
@@ -789,7 +794,8 @@ class LiveHASource:
         rain_start = floor_hour(now - timedelta(days=self.cfg.trailing_days))
         raw_rain = self._get_history(self.cfg.rain_sensor, rain_start, now)
         rain_states = parse_ha_states(raw_rain)
-        rain_with_gaps = rain_hourly_from_daily_accumulator(rain_states, rain_start, now)
+        rain_with_gaps = correct_hourly(self.art, hour_grid(rain_start, now),
+                                        rain_hourly_from_daily_accumulator(rain_states, rain_start, now))
         rain_hourly = [0.0 if r is None else r for r in rain_with_gaps]
         rain_gap_hours = _rain_gap_hours(rain_states, rain_start, rain_with_gaps)
 
@@ -891,7 +897,8 @@ class LiveHASource:
                 f"{start.isoformat()}..{now.isoformat()}; refusing to archive a window with no "
                 "elevation signal")
         offset = self.art.datum.sensor_to_absolute_offset_ft
-        rain_hourly = rain_hourly_from_daily_accumulator(parsed_rain, start, now)
+        rain_hourly = correct_hourly(self.art, hour_grid(start, now),
+                                     rain_hourly_from_daily_accumulator(parsed_rain, start, now))
         level_list = level_hourly_gapaware(parsed_lake, offset, start, now)
         level_by_hour = dict(zip(hour_grid(start, now), level_list))
         samples = samples_from_backtest_inputs(rain_hourly, start, level_by_hour)
@@ -919,7 +926,8 @@ class LiveHASource:
         now = datetime.now(timezone.utc).replace(microsecond=0)
         start = floor_hour(now - timedelta(days=days))
         end = floor_hour(now)
-        rain = hourly_change(self._get_statistics(self.cfg.rain_sensor, start, end), start, end)
+        rain = correct_hourly(self.art, hour_grid(start, end),
+                              hourly_change(self._get_statistics(self.cfg.rain_sensor, start, end), start, end))
         return [HourSample(hour=h.isoformat(), rain_in=r) for h, r in zip(hour_grid(start, end), rain)]
 
     def statistics_met_samples(self, days: int) -> list:
