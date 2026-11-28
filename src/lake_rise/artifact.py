@@ -327,11 +327,14 @@ class DeepZone(_ArtifactModel):
 
 class EnsembleDayCalibration(_ArtifactModel):
     """One lead day's correction of the ensemble members' rain, in square-root space
-    (``scenarios.calibrate_members``): z' = mean_scale*zbar + spread_scale*(z - zbar)
-    + added_spread*zbar*u, with u the member's rank as a standard-normal quantile."""
+    (``scenarios.calibrate_members``): z' = mean_scale*zbar**size_exp + spread_scale*(z - zbar)
+    + added_spread*zbar*u, with u the member's rank as a standard-normal quantile. ``size_exp``
+    above 1 shrinks light days more than heavy ones (z in sqrt-inches, so the centre scales by
+    mean_scale**2 * rain**(size_exp - 1))."""
     mean_scale: float
     spread_scale: float
     added_spread: float
+    size_exp: float = 1.0
 
 
 class EnsembleRain(_ArtifactModel):

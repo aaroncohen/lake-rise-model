@@ -28,7 +28,8 @@ from .artifact import Artifact, SpillwayControl, load_artifact
 from .calibration import archive
 from .fsutil import atomic_write_text
 from .geometry import recorded_stop_log_count, surface_area_acres
-from .hourly import floor_hour, rain_hourly_from_daily_accumulator
+from .rain_correction import correct_hourly
+from .hourly import floor_hour, hour_grid, rain_hourly_from_daily_accumulator
 from .lake_filter import (
     DT_H,
     estimate_lake,
@@ -95,6 +96,7 @@ class StudyData:
     inflow_hourly_cfs: list[float]       # the pure replay's watershed inflow, oldest first ...
     inflow_as_of: datetime               # ... the last one the hour ending here
     control_elev_abs: np.ndarray         # per minute: (primary, auxiliary) stop-log crest, abs ft
+    art: Artifact | None = None          # for the rain gauge's pre-gain correction
 
 
 def _control(d: StudyData, k: int) -> SpillwayControl:
@@ -142,8 +144,10 @@ def load(art: Artifact, cfg, minute_dir: str | None) -> StudyData:
     truth = (pd.Series(raw).rolling(TRUTH_HOURS * 60 + 1, center=True, min_periods=TRUTH_HOURS * 30)
              .median().to_numpy())
     rain_states = _states(rows.get(cfg.rain_sensor, []))
-    hourly_rain = rain_hourly_from_daily_accumulator(rain_states, floor_hour(start),
-                                                     floor_hour(end) + timedelta(hours=1))
+    # Corrected like the live path (sources.live_ha), so the study tunes what live serves.
+    hourly_rain = correct_hourly(art, hour_grid(floor_hour(start), floor_hour(end) + timedelta(hours=1)),
+                                 rain_hourly_from_daily_accumulator(rain_states, floor_hour(start),
+                                                                    floor_hour(end) + timedelta(hours=1)))
 
     # One replay covers the window: its inflow is a pure function of the archived rain.
     rec = archive.load_window(end - timedelta(days=2), end + timedelta(days=1))
@@ -160,7 +164,7 @@ def load(art: Artifact, cfg, minute_dir: str | None) -> StudyData:
     control = np.array([art.spillway_control(
         recorded_stop_log_count(art, None if c is None else int(c), t))
         for c, t in zip(logs, times)])
-    return StudyData(start, raw, smoothed, truth, rain_states, hourly_rain, replay[1], as_of, control)
+    return StudyData(start, raw, smoothed, truth, rain_states, hourly_rain, replay[1], as_of, control, art)
 
 
 def _time(d: StudyData, k: int) -> datetime:
@@ -174,8 +178,8 @@ def _rain(d: StudyData, k: int, n: int) -> list[float | None]:
     hour = floor_hour(t)
     done = int((hour - floor_hour(d.start)).total_seconds() // 3600)
     upto = bisect.bisect_right([s[0] for s in d.rain_states], t)
-    partial = rain_hourly_from_daily_accumulator(d.rain_states[:upto], hour,
-                                                 hour + timedelta(hours=1))[0]
+    partial = rain_hourly_from_daily_accumulator(d.rain_states[:upto], hour, hour + timedelta(hours=1))
+    partial = (correct_hourly(d.art, [hour], partial) if d.art is not None else partial)[0]
     return rain_by_minute(d.hourly_rain[:done], partial, t, n)
 
 

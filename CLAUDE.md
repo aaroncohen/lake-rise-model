@@ -25,9 +25,16 @@ gauge-derived analysis with provenance.
 
 - **Anchors must pass.** After any change touching hydrology or the spillway, run
   `.venv/bin/lake-rise validate` (Step 6 peak 343.1 ± 0.5; summer (2-log) dry-equilibrium 339.6–339.8)
-  and `.venv/bin/pytest -q`. Step 6 sits at **~342.77 ft** with `PERC_coeff = 0.42`
-  and `IFEXP = 3` (2026-11-28): inside the band but only ~0.17 ft above the 342.6 floor, and
+  and `.venv/bin/pytest -q`. Step 6 sits at **~342.88 ft** with `PERC_coeff = 0.30`
+  and `IFEXP = 3` (2026-11-28 refit on corrected rain): ~0.28 ft above the 342.6 floor, and
   raising `PERC_coeff` or `IFEXP` lowers it. Re-verify both anchors on any subsurface edit.
+- **Our rain gauge read ~1.6x the true rain until 2026-11-28 07:50Z** (calibration log
+  2026-11-28; Brightwater / Cottage Lake / Hollywood Hill county gauges). Its gains are set on
+  the gateway since then; earlier readings are scaled by `piezo_rain_correction`
+  (`rain_correction`), applied wherever HA rain enters (`sources.live_ha`, the lake-filter study)
+  and once to the stored archive (`lake-rise correct-archive-rain`). Never fit anything on
+  uncorrected rain. Check the gauge against the county gauges after storms; if the gains are
+  changed on the gateway, the correction needs a new cutover, not an edit of the old one.
 - **Stop-log crests come from the 2026-11-25 laser survey, per spillway** (`stop_logs`, in stick
   ft): counted the EAP's way, 1 log = main 0.98 / aux 0.99; winter normal 1, summer normal 2;
   ~5 in per log; 0 logs = the aux log out with the main's base boards in. The two legs differ
@@ -41,26 +48,25 @@ gauge-derived analysis with provenance.
   and re-check the other. The live forecast, backtest and archive storm records then scale the
   groundwater store to the lake's measured water balance over the prior week
   (`antecedent.replay_with_assimilated_baseflow`, `baseflow_assimilation` in the artifact); the
-  `PERC_coeff` fit uses the *pure* replay. It was a stopgap for the single groundwater store's fall
-  over-delivery; since the deep zone (`deep_zone`, 2026-11-14) gates recharge it is mostly idle.
-  Retire it once a wet-season recession confirms the deep zone.
-- **The deep zone is what separates June from the fall** (`deep_zone`, `model.m8_deep_zone`):
-  percolation refills it before recharging groundwater, so a wet spring (June 2026: 3.1 cfs)
-  and a dry summer (fall 2026 storms: ~nothing reached the lake) behave differently with the
-  soil about as dry in both. Its knobs and `IFEXP` are hand-fitted to those two. Change any of
-  them and re-check the June 13 06Z delivery (model ~3.35 cfs with `gate_exp` 4, 2026-11-27;
-  target 3.1 since the 2026-11-25 survey), the eight fall below-crest storms (2026-11-14 log
-  entry) and Step 6.
+  `PERC_coeff` fit uses the *pure* replay. On corrected rain it does real work (without it the
+  3-month backtest ends +0.47 ft instead of +0.10, 2026-11-28); keep it.
+- **The subsurface was refit on corrected rain (2026-11-28):** `AGWRC_per_day` 0.98 (half-life
+  ~34 d) carries spring recharge into June, `PERC_coeff` 0.30, and the deep zone is off
+  (`deep_zone.capacity_in` 0; the code stays). The deep zone existed only because the over-read
+  rain made the fall look like it delivered nothing. Change any of these and re-check the June 13
+  06Z delivery (3.07 cfs vs target 3.10), the fall below-crest storms, the storm backtests, the
+  multi-week runs (they show error building across storms) and Step 6.
 - **Watershed ET and the soil store are new and must be re-checked on every storm** (2026-11-28):
   `monthly_pet_in` is the weather station's reference ET, `LZETP` 0.85, `LZSN_in` 8, fitted
-  mainly on Nov 15 and Nov 24. After each storm, re-run the storm backtests and the fall-storm
-  balance (calibration log, top open item). Watch for the watershed's wet-up switch-on; if it is
+  mainly on Nov 15 and Nov 24, and held when refit on corrected rain. After each storm, re-run the
+  storm backtests, the multi-week runs and the fall-storm balance (calibration log, top open item). Watch for the watershed's wet-up switch-on; if it is
   a sharp threshold, tune it (`IFEXP`, or a fill-and-spill store) carefully on several storms,
   never one, and re-check June and Step 6.
 - **The live forecast's rain is the calibrated ECMWF ensemble** (`ensemble_rain`,
   `scenarios.ensemble_members`): all 50 members are run; low/median/high and the crossing
-  probabilities come from their peaks. `calibration_by_day` is fitted to the gauge (2026-11-14
-  log entry). Refit it, don't hand-tune it. The `uncertainty` band is only the fallback (no run
+  probabilities come from their peaks. `calibration_by_day` is fitted to the corrected gauge
+  (2026-11-28 log entry), with a storm-size exponent (`size_exp` 1.4) that shrinks light days
+  more than heavy ones. Refit it, don't hand-tune it. The `uncertainty` band is only the fallback (no run
   under `max_run_age_h`) and the page simulator's.
 - The live lake reading is filtered (`lake_filter`; docs/plans/lake-filter.md): rain-adaptive and
   model-assisted, falling back to the 30-min median. In rain, or with the rain gauge offline, the

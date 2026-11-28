@@ -209,3 +209,13 @@ def test_replay_assumes_the_lake_at_the_spill_crest_when_the_hour_has_no_reading
     crest = control_elev_for_stop_logs(art, default_stop_log_count(art.stop_logs, 4, 1)).spill_start_ft
     assert replay_lake(art, None, as_of) == (crest, True)
     assert replay_lake(art, 339.1, as_of) == (339.1, False)
+
+
+def test_size_exp_shrinks_light_days_more_than_heavy_ones():
+    """With ``size_exp`` above 1 the centre scales by roughly rain**(size_exp - 1): a light day
+    is cut, a heavy one kept or raised."""
+    cal = EnsembleDayCalibration(mean_scale=1.0, spread_scale=1.0, added_spread=0.0, size_exp=1.4)
+    light = calibrate_members(cal, [0.1] * 50)
+    heavy = calibrate_members(cal, [2.0] * 50)
+    assert light[0] < 0.1 * 0.5
+    assert heavy[0] > 2.0

@@ -98,13 +98,14 @@ def test_m3_interflow_drains_half_per_day(art):
 
 
 def test_m7_groundwater_recession_is_a_moderate_store(art):
-    """AGWRC = 0.97/day: a MODERATE store, half-life ~23 days -- slow enough to sustain a
-    multi-week recession, fast enough to return soil drainage within an event window (the
-    old 173-day store returned ~nothing in-window, drawing the lake down after rain)."""
-    assert art.hspf.AGWRC_per_day == 0.97
+    """AGWRC = 0.98/day: a MODERATE store, half-life ~34 days -- slow enough to carry spring
+    recharge into the June recession (2026-11-28 refit on corrected rain; 0.97 before), fast
+    enough to return soil drainage within weeks (the old 173-day store returned ~nothing
+    in-window, drawing the lake down after rain)."""
+    assert art.hspf.AGWRC_per_day == 0.98
     half_life_days = math.log(0.5) / math.log(art.hspf.AGWRC_per_day)
-    assert abs(half_life_days - 23) < 1.0
-    # Drain a charged store and confirm it halves after ~23 days of hourly steps.
+    assert abs(half_life_days - 34) < 1.0
+    # Drain a charged store and confirm it halves after ~34 days of hourly steps.
     s_agw = 1.0
     for _ in range(round(half_life_days) * 24):
         s_agw, _ = model.m7_groundwater(art, s_agw=s_agw, perc_in=0.0, dt=1.0)
@@ -173,9 +174,17 @@ def test_percolation_recharges_gw_below_saturation(art):
     assert max(r.q_agw_cfs for r in recs) > 0.0
 
 
-def test_m8_deep_zone_must_refill_before_it_recharges_groundwater(art):
+@pytest.fixture
+def dz_art(art):
+    """The deep zone switched on (4 in), for testing the mechanism: the live artifact has it off
+    since the 2026-11-28 refit on corrected rain."""
+    return art.model_copy(update={"deep_zone": art.deep_zone.model_copy(update={"capacity_in": 4.0})})
+
+
+def test_m8_deep_zone_must_refill_before_it_recharges_groundwater(dz_art):
     """A drained deep zone (after a dry summer) holds the percolation; a full one (after a wet
     spring) passes it on, and anything overflowing a nearly full zone passes on too."""
+    art = dz_art
     cap = art.deep_zone.capacity_in
     s_dz, recharge = model.m8_deep_zone(art, s_dz=0.0, perc_in=0.1, et_unmet_in=0.0)
     assert recharge == 0.0 and s_dz == pytest.approx(0.1)
@@ -185,9 +194,10 @@ def test_m8_deep_zone_must_refill_before_it_recharges_groundwater(art):
     assert 0.0 < half < 0.1
 
 
-def test_the_deep_zone_drains_only_for_et_the_soil_cannot_meet(art):
+def test_the_deep_zone_drains_only_for_et_the_soil_cannot_meet(dz_art):
     """Deep roots draw on the zone only when the soil is too dry to meet the ET demand: a wet
     soil in midsummer leaves it alone, a dry one draws it down."""
+    art = dz_art
     _, _, _, unmet_wet = model.m2_soil_bucket(art, sm=art.hspf.LZSN_in, p_eff=0.0, month=7, dt=1.0)
     _, _, _, unmet_dry = model.m2_soil_bucket(art, sm=0.0, p_eff=0.0, month=7, dt=1.0)
     assert unmet_wet == 0.0 and unmet_dry > 0.0
@@ -202,7 +212,8 @@ def test_without_a_deep_zone_percolation_recharges_groundwater_directly(art):
     assert bare.seasonal_dz_default(8) == 0.0
 
 
-def test_the_deep_zone_is_seeded_full_in_winter_and_low_in_late_summer(art):
+def test_the_deep_zone_is_seeded_full_in_winter_and_low_in_late_summer(dz_art):
+    art = dz_art
     cap = art.deep_zone.capacity_in
     assert model.initial_state(art, h0=339.0, month=1).s_dz == pytest.approx(cap)
     assert model.initial_state(art, h0=339.0, month=8).s_dz < 0.1 * cap

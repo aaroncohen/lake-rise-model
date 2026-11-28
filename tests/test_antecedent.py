@@ -94,9 +94,10 @@ def test_estimate_state_recovers_end_state_after_the_drainage_window(art):
     """Over a > 5-half-life record with periodic storms, the seasonal seed has drained and the
     assimilated T0 groundwater tracks the model's true end state within ~20%."""
     control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
-    hours = 130 * 24
+    days = round(5.7 * antecedent.groundwater_half_life_days(art))   # > 5 half-lives
+    hours = days * 24
     rain = [0.0] * hours
-    for d0 in range(6, 130, 11):                         # a storm every ~11 days
+    for d0 in range(6, days, 11):                        # a storm every ~11 days
         for h in range(d0 * 24, d0 * 24 + 16):
             rain[h] = 0.10
     rec, recs = _synthetic_record(art, control, s_agw0=0.5, hours=hours, rain=rain, month=3,
@@ -134,9 +135,10 @@ def test_estimate_state_caps_lookback_and_drains_the_seed(art):
     """Beyond the cap (default 8 half-lives ≈ 182 d) the lookback stops growing and the seasonal
     seed has drained to ~nothing -- so at/past the cap we don't rely on the seasonal prior."""
     control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
-    hours = 200 * 24
+    days = round(antecedent.groundwater_half_life_days(art) * antecedent.DEFAULT_CAP_HALF_LIVES) + 20
+    hours = days * 24                                     # past the cap
     rain = [0.0] * hours
-    for d0 in range(6, 200, 12):                          # periodic storms (realistic multi-month)
+    for d0 in range(6, days, 12):                         # periodic storms (realistic multi-month)
         for h in range(d0 * 24, d0 * 24 + 14):
             rain[h] = 0.08
     rec, recs = _synthetic_record(art, control, s_agw0=0.4, hours=hours, rain=rain, month=3, sm0=1.5)

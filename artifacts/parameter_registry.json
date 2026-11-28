@@ -7,12 +7,13 @@
       "prior": 0.10, "prior_strength": "weak",
       "couples_with": ["hspf.AGWRC_per_day", "validation_targets.step6_peak_elev_ft", "hspf.INFEXP"],
       "source": "2026-06-12 gauge recession (~3.7 cfs sustained baseflow); re-derived with the true (statistics) rain on the live archive-replay spin-up",
-      "log_ref": "2026-11-04 PERC re-derivation (earlier: #3 2026-07-03)",
-      "notes": "1 event, 1 season; the GAUGE is the anchor, not the HSPF nominal 0.1. Trades against the Step 6 flood-peak margin -- do not fit on RMSE alone."
+      "log_ref": "2026-11-28 refit on corrected rain (earlier: 2026-11-04, #3 2026-07-03)",
+      "notes": "0.30 since 2026-11-28 (was 0.42, fitted on rain ~1.6x high). 1 event, 1 season; the GAUGE is the anchor, not the HSPF nominal 0.1. Trades against the Step 6 flood-peak margin -- do not fit on RMSE alone."
     },
     "hspf.AGWRC_per_day": {
-      "class": "reasoned", "tunable": true, "auto_tunable": true, "min": 0.92, "max": 0.999, "units": "1/day",
+      "class": "gauge-calibrated", "tunable": true, "auto_tunable": true, "min": 0.92, "max": 0.999, "units": "1/day",
       "prior": 0.996, "prior_strength": "weak",
+      "notes_2026_11_28": "0.98 since 2026-11-28 (was 0.97): carries spring recharge into the June 13 recession on corrected rain (3.07 cfs vs 3.10).",
       "couples_with": ["seasonal_agw_default_in", "hspf.PERC_coeff"],
       "source": "moved off the Ecology Till nominal 0.996 to fit local post-rain lake hold; inside EPA Tech Note 6 typical 0.92-0.99",
       "log_ref": "7b03564 / calibration-log table",
@@ -87,7 +88,7 @@
     "piezo_rain_correction.applies_before": {"class": "test-locked", "notes": "when the gauge's gains were set on the gateway (2026-11-27 23:50 PST); readings before it are scaled."},
     "piezo_rain_correction.device_gains": {"class": "gauge-calibrated", "notes": "the gains set on the gateway by Ecowitt rate band (< 4/10/30/60/> 60 mm/h), fitted to the county gauges (2026-11-28)."},
     "piezo_rain_correction.hourly_gain_by_total_in": {"class": "gauge-calibrated", "table": true, "notes": "the device gains' average effect by hourly total, from the Nov 6-27 minute record."},
-    "deep_zone.capacity_in": {"class": "provisional", "notes": "deep-zone capacity, inches over the watershed; 2-6 in fit about as well. Hand-fitted to June 2026 vs the fall 2026 storms (2026-11-14 log entry)."},
+    "deep_zone.capacity_in": {"class": "provisional", "notes": "0 (off) since 2026-11-28 refit on corrected rain. Before: deep-zone capacity, inches over the watershed; 2-6 in fit about as well. Hand-fitted to June 2026 vs the fall 2026 storms (2026-11-14 log entry)."},
     "deep_zone.et_coeff": {"class": "provisional", "notes": "share of the soil's unmet ET demand the zone supplies when full; below ~1 spring recharge leaks into the fall, above it June drains."},
     "deep_zone.gate_exp": {"class": "provisional", "notes": "recharge = perc * (S_dz/capacity)**gate_exp; 4 since 2026-11-27 (was 2), fitted to the survey's 3.10 cfs June target: June 3.35, fall storms and November the same or closer. 3-6 fit about as well."},
 
@@ -164,7 +165,7 @@
     "ensemble_rain.source": {"class": "reasoned", "notes": "qpf_archive source whose members drive the live forecast; ECMWF beat NBM once calibrated (2026-11-14 log entry)."},
     "ensemble_rain.max_run_age_h": {"class": "reasoned", "units": "h", "notes": "a run is normally 9-21 h old when used; older means the hourly qpf job has stalled, so fall back to the point forecast's band."},
     "ensemble_rain.agreement_tolerance_ft": {"class": "reasoned", "units": "ft", "notes": "forecast agreement = share of members whose peak is within this of the middle case's; about the gauge's daily wobble. Display only."},
-    "ensemble_rain.calibration_by_day": {"class": "gauge-calibrated", "table": true, "notes": "per-lead-day square-root-space bias/spread correction of the members, fitted to the gauge over 2026-02-21..11-13 (2026-11-14 log entry). Refit as the archive grows."},
+    "ensemble_rain.calibration_by_day": {"class": "gauge-calibrated", "table": true, "notes": "refit 2026-11-28 against the corrected gauge with a storm-size exponent size_exp (1.4). Before: per-lead-day square-root-space bias/spread correction of the members, fitted to the gauge over 2026-02-21..11-13 (2026-11-14 log entry). Refit as the archive grows."},
     "uncertainty.lead_ratio_by_day": {"class": "provisional", "table": true, "notes": "PLACEHOLDER low/high precip band by lead; needs the spec-3.5 forecast-vs-gauge fit."},
     "uncertainty.skill_confidence_by_day": {"class": "provisional", "table": true, "notes": "PLACEHOLDER QPF-skill-by-lead; ordinal, not a calibrated probability (spec 3.5)."},
     "uncertainty.season_spread_factor": {"class": "provisional", "table": true, "notes": "PLACEHOLDER seasonal band widener; no independent grounding."},

@@ -148,17 +148,18 @@ def synthesize_scenarios(
 
 def calibrate_members(cal: EnsembleDayCalibration, totals_in: list[float]) -> list[float]:
     """One lead day's member totals corrected for the ensemble's bias and its too-narrow
-    spread, as fitted against the gauge (2026-11-14 calibration-log entry). In square-root
-    space the members' mean is scaled by ``mean_scale`` and their spread about it by
-    ``spread_scale``, and each member moves a further ``added_spread`` times the mean by its
-    rank as a standard-normal quantile: wet members get wetter, dry ones drier."""
+    spread, as fitted against the corrected gauge (2026-11-28 calibration-log entry). In
+    square-root space the members' mean becomes ``mean_scale`` times the mean to the power
+    ``size_exp`` (above 1: light days shrink more than heavy ones), their spread about it is
+    scaled by ``spread_scale``, and each member moves a further ``added_spread`` times the mean
+    by its rank as a standard-normal quantile: wet members get wetter, dry ones drier."""
     n = len(totals_in)
     z = [math.sqrt(max(0.0, x)) for x in totals_in]
     zbar = sum(z) / n if n else 0.0
     u = [0.0] * n
     for rank, i in enumerate(sorted(range(n), key=lambda i: z[i])):
         u[i] = NormalDist().inv_cdf((rank + 0.5) / n)
-    return [max(0.0, cal.mean_scale * zbar + cal.spread_scale * (z[i] - zbar)
+    return [max(0.0, cal.mean_scale * zbar ** cal.size_exp + cal.spread_scale * (z[i] - zbar)
                 + cal.added_spread * zbar * u[i]) ** 2 for i in range(n)]
 
 
