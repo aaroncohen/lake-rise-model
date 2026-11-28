@@ -2242,8 +2242,44 @@ sized from the largest cumulative deficit (mass curve; Gao et al. 2014, *GRL* 41
 - Lake-filter study re-run (the replay's inflows changed): identical; the pick still ties the
   current settings, not written.
 
+### 2026-11-28 — Our rain gauge reads ~1.4–2× the nearest county gauges (observation)
+
+**Data.** Hourly rain from King County's Hydrologic Information Center (provisional): Cottage Lake
+(02w, 3.2 km away) and Hollywood Hill (51w, 5.9 km). Both are hourly within hours of real time
+and correlate with our `gw3000b` piezo at r = 0.82 / 0.89 hour by hour, with no lag.
+
+| Window | Ours (piezo) | Cottage Lake | Hollywood Hill | Ours ÷ their mean |
+|---|---|---|---|---|
+| Jun 8–11 (June calibration storm) | 1.42 in | 1.11 | 1.09 | 1.29 |
+| Aug 29 – Sep 4 | 2.04 | 2.67 | 1.54 | 0.97 |
+| Sep 5–20 | 1.29 | 0.80 | 0.77 | 1.64 |
+| Sep 21 – Oct 24 | 1.69 | 1.80 | 1.94 | 0.90 |
+| Oct 25 – Nov 4 | 1.38 | 0.80 | 0.95 | 1.57 |
+| Nov 5–11 | 2.29 | 1.48 | 1.30 | 1.65 |
+| Nov 12–17 (Nov 15 storm) | 1.69 | 0.94 | 0.73 | 2.02 |
+| Nov 23–27 (Nov 25–27 storm) | 3.42 | 1.75 | 1.69 | 1.99 |
+| Aug 29 – Nov 27 | 13.84 | 10.26 | 8.94 | 1.44 |
+
+The four airport ASOS gauges (Paine Field, Boeing Field, Sea-Tac, Renton; 19–40 km) gave 1.6×
+for November, but they disagree with each other storm to storm (convergence-zone showers), so the
+county gauges are the comparison.
+
+**What it explains.** With the county rain, the Nov 25–27 storm's balance closes: ~1.72 in puts
+0.14 ft on the lake, and it rose ~0.14 ft (settled rise + evaporation). The "lake rose less than
+the rain on it" findings (2026-11-27 entries) were this gauge.
+
+**What it touches (not yet changed):** every replay and backtest is driven by this gauge; the
+ensemble rain calibration (`calibration_by_day`, 2026-11-14) was fitted to it, so live forecasts
+carry the over-read; and the subsurface calibrations (`PERC_coeff`, `deep_zone`, `IFEXP`, the
+2026-11-28 `LZSN_in` / `LZETP` / ET change) were fitted on inflated rain. They need re-deriving
+once the rain is corrected.
+
 ## Structural findings & open items
 
+- **Rain gauge over-reads (top open item, 2026-11-28).** The `gw3000b` piezo reads ~1.4–2× the
+  county's Cottage Lake and Hollywood Hill gauges (entry above). Decide the fix (the piezo's gain,
+  the county gauge as the rain source, or a correction), then refit `calibration_by_day` and
+  re-derive the subsurface calibrations on corrected rain.
 - **Re-check the watershed calibration on every storm (top open item, 2026-11-28).** `LZSN_in` 8,
   `LZETP` 0.85 and the reference-ET table rest mainly on Nov 15 and Nov 24. After each storm,
   re-run the storm backtests and the fall-storm balance; log the settled rise with its ±0.09 ft
