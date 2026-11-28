@@ -40,15 +40,21 @@ def correct_hourly(art: Artifact, hours: list[datetime], values: list[float | No
     return [corrected(corr, h, v) for h, v in zip(hours, values)] + list(values[len(hours):])
 
 
-MARKER = ".rain_correction"   # not *.json: the archive loads every .json file as a day shard
+MARKER = ".rain_correction"        # not *.json: the archive loads every .json file as a day shard
+RAW_DIR = ".rain_raw"              # the shards as they were before correction, kept for good
 
 
 def correct_archive(art: Artifact, directory=None, apply: bool = False) -> dict:
-    """Scale every archived hour read before ``applies_before`` (``corrected``), once. A marker
-    file in the archive records what was applied; a second run with the same correction refuses,
-    so the archive can't be scaled twice. Re-pulls from HA after this are corrected on the way in
-    (``sources.live_ha``). Returns totals before and after; writes only with ``apply``."""
+    """Correct every archived hour read before ``applies_before`` (``corrected``), restart-safe.
+
+    Before a day file is rewritten, its raw form is copied to ``RAW_DIR`` (once; an existing copy
+    is never overwritten). Corrected values are always computed from that raw copy, and hours the
+    raw copy doesn't have (appended later, after the cutover) are kept as they are. So an
+    interrupted run can be re-run, and a repeat run changes nothing: no hour is ever scaled twice.
+    The marker records what was applied. Run it with the service stopped (archive writes are only
+    serialized within one process). Returns totals before and after; writes only with ``apply``."""
     import json
+    import shutil
     from datetime import timezone
 
     from .calibration import archive as A
@@ -57,32 +63,46 @@ def correct_archive(art: Artifact, directory=None, apply: bool = False) -> dict:
     if corr is None:
         raise ValueError("the artifact has no piezo_rain_correction")
     d = A._dir(directory)
+    raw_dir = d / RAW_DIR
     marker = d / MARKER
-    stamp = {"applies_before": corr.applies_before.isoformat(),
-             "hourly_gain_by_total_in": [list(p) for p in corr.hourly_gain_by_total_in]}
     if marker.exists():
         done = json.loads(marker.read_text())
-        raise RuntimeError(f"already corrected ({done.get('applies_before')}); not applying again")
+        if done.get("applies_before") != corr.applies_before.isoformat():
+            raise RuntimeError(f"the archive was corrected for a different cutover "
+                               f"({done.get('applies_before')}); restore it from {RAW_DIR} first")
     raw = fixed = 0.0
     hours = files = 0
     with A._WRITE_LOCK:
         for path in sorted(d.glob("????-??-??.json")):
-            samples = A._read_day(path)
-            changed = False
-            out = []
-            for s in samples:
+            backup = raw_dir / path.name
+            source = {s.hour: s for s in A._read_day(backup if backup.exists() else path)}
+            current = A._read_day(path)
+            out, changed = [], False
+            for s in current:
                 h = datetime.fromisoformat(s.hour).astimezone(timezone.utc)
-                new = corrected(corr, h, s.rain_in)
+                r = source.get(s.hour)
+                if r is None or h >= corr.applies_before:
+                    out.append(s)                     # appended after the copy, or after the cutover
+                    continue
+                new = corrected(corr, h, r.rain_in)
+                if r.rain_in:
+                    raw += r.rain_in; fixed += new or 0.0; hours += 1
                 if new != s.rain_in:
-                    raw += s.rain_in; fixed += new; hours += 1; changed = True
-                    s = s.model_copy(update={"rain_in": new})
+                    s = s.model_copy(update={"rain_in": new}); changed = True
                 out.append(s)
             if changed:
                 files += 1
                 if apply:
+                    if not backup.exists():
+                        raw_dir.mkdir(exist_ok=True)
+                        tmp = backup.with_suffix(".tmp")
+                        shutil.copy2(path, tmp)
+                        tmp.replace(backup)           # the raw copy lands whole or not at all
                     A._write_day(path, out)
         if apply:
-            marker.write_text(json.dumps({**stamp, "hours": hours, "raw_in": round(raw, 3),
-                                          "corrected_in": round(fixed, 3)}, indent=1))
+            marker.write_text(json.dumps({
+                "applies_before": corr.applies_before.isoformat(),
+                "hourly_gain_by_total_in": [list(p) for p in corr.hourly_gain_by_total_in],
+                "raw_dir": RAW_DIR}, indent=1))
     return {"files": files, "hours": hours, "raw_in": round(raw, 3), "corrected_in": round(fixed, 3),
             "applied": apply}

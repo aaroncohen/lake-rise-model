@@ -40,15 +40,15 @@ as usual.
 |---|---|---|---|
 | `monthly_pet_in` + `hspf.LZETP` (watershed ET) | on-site reference ET × **0.85** (was the climatological table × 0.70) | **New 2026-11-28.** Jul–Nov are the station's FAO-56 reference ET (2026-11-04 entry); Dec–Jun the old table × 1.3 (estimated). The old table ran 20–50 % low, so the modelled summer drawdown was too small. 0.85 is an assumed conifer coefficient (not yet sourced). | measured Jul–Nov; coefficient assumed |
 | `hspf.LZSN_in` | **8.0 in** (was 4.5) | **Holds on corrected rain (2026-11-28).** **2026-11-28.** Inside this summer's mass-curve deficit (cumulative ET − rain from June 13: ~6 in at the old ET, ~12 in at full reference ET). Chosen with `LZETP` against June 13, the fall below-crest storms and Nov 15 / 24. **Re-check on every storm** (open items). | provisional (two informative storms) |
-| `hspf.AGWRC_per_day` | **0.97** (~23-day half-life) | **0.98 since 2026-11-28** (was 0.97; refit on corrected rain: carries spring recharge into June, 3.07 cfs vs 3.10). Moderate subsurface store. The Ecology Till nominal 0.996 (~173 d) returned ~nothing within an event window, so soil drainage routed there was lost to the near-term budget and the modeled lake drew down after rain while the gauge held/rose. Within EPA Tech Note 6 typical 0.92–0.99. | reasoned; gauge-consistent |
-| `hspf.PERC_coeff` | **0.42** (~4× HSPF nominal) | **0.30 since 2026-11-28** (was 0.42; every fit below used rain ~1.6× high; refit with AGWRC 0.98 and the deep zone off). **Calibrated to the 2026-06-12 gauge recession** (~3.7 cfs sustained delivery 66 h after rain). 0.10→0.20 (06-12) →0.31 (07-03, after the #3 interflow change) were fitted with ~1.5×-high rain (2.89 vs 1.94 in). **Re-derived on 2026-11-04** with the true rain: 0.49 on the 10-day seasonal-seed hindcast, then 0.43 on the archive-replay spin-up the live forecast now uses (same code for fit and forecast), then **0.42** once lake evaporation entered the balance and leakage went to 0 (June target 3.70 − 0.69 + 0.68 = 3.69 cfs). The event constrains it weakly (target 2.3–4.6 cfs within gauge noise; solve 0.085–0.49 by spin-up start). Re-fit on the Nov 2026 AR recession. **2026-11-27:** with the surveyed crests the June target re-derives to **3.10 cfs**; the refit (0.13) worsens every November backtest, so 0.42 stays (June 3.52, inside the band). | weakly constrained (1 noisy event); alert-path-consistent |
+| `hspf.AGWRC_per_day` | **0.98** (~34-day half-life; was 0.97) | **0.98 since 2026-11-28** (was 0.97; refit on corrected rain: carries spring recharge into June, 3.07 cfs vs 3.10). Moderate subsurface store. The Ecology Till nominal 0.996 (~173 d) returned ~nothing within an event window, so soil drainage routed there was lost to the near-term budget and the modeled lake drew down after rain while the gauge held/rose. Within EPA Tech Note 6 typical 0.92–0.99. | reasoned; gauge-consistent |
+| `hspf.PERC_coeff` | **0.30** (was 0.42) | **0.30 since 2026-11-28** (was 0.42; every fit below used rain ~1.6× high; refit with AGWRC 0.98 and the deep zone off). **Calibrated to the 2026-06-12 gauge recession** (~3.7 cfs sustained delivery 66 h after rain). 0.10→0.20 (06-12) →0.31 (07-03, after the #3 interflow change) were fitted with ~1.5×-high rain (2.89 vs 1.94 in). **Re-derived on 2026-11-04** with the true rain: 0.49 on the 10-day seasonal-seed hindcast, then 0.43 on the archive-replay spin-up the live forecast now uses (same code for fit and forecast), then **0.42** once lake evaporation entered the balance and leakage went to 0 (June target 3.70 − 0.69 + 0.68 = 3.69 cfs). The event constrains it weakly (target 2.3–4.6 cfs within gauge noise; solve 0.085–0.49 by spin-up start). Re-fit on the Nov 2026 AR recession. **2026-11-27:** with the surveyed crests the June target re-derives to **3.10 cfs**; the refit (0.13) worsens every November backtest, so 0.42 stays (June 3.52, inside the band). | weakly constrained (1 noisy event); alert-path-consistent |
 | `hspf.IFEXP` | **3.0** (was 2.0 = `INFEXP`) | **Held at 3 on corrected rain (2026-11-28).** **New 2026-11-14.** Interflow-generation exponent, split from `INFEXP`: a (SM/LZSN)^IFEXP share of rain sheds to interflow. From the fall 2026 below-crest storms, mainly Nov 9–10 (0.156 ft modeled at 2 vs ~0.01 measured; 0.048 at 3). Lowers Step 6 342.80 → 342.72. | provisional (one storm) |
-| `deep_zone` | capacity **4 in**, et_coeff **1.0**, gate_exp **4** (was 2, 2026-11-27; insensitive since the 2026-11-28 ET change) | **Off since 2026-11-28** (capacity 0): fitted to a fall that only looked dry because of the over-read rain. **New 2026-11-14.** Deficit-gated recharge: percolation refills the deep zone before recharging groundwater; deep roots draw it down only for ET the soil can't meet. Hand-fitted to June 2026 (3.52 cfs vs 3.7 target) against the eight fall 2026 storms (0.24 ft modeled vs ~0.09 measured, from 1.00). capacity 2–6 in and gate_exp 1–2 fit about as well. **2026-11-27:** gate_exp 2 → 4 against the survey's lower June target (3.10 cfs): June 3.35, fall storms closer, November unchanged. | provisional |
-| `ensemble_rain.calibration_by_day` | per lead day, e.g. day 1 mean_scale **0.945**, spread_scale **0.889**, added_spread **0.218** | **Refit 2026-11-28 against the corrected gauge with a storm-size exponent (`size_exp` 1.4)**; values in the 2026-11-28 entry. **New 2026-11-14.** Square-root-space bias/spread correction of the 50 ECMWF members that now drive the live forecast. Fitted by quantile score to the gauge over 531 runs (2026-02-21 to 11-13); out of sample it leaves 9–13 % of forecast-wet periods above the 90th percentile (raw 25–26 %). Replaces `uncertainty.lead_ratio_by_day` live; that band is now only the fallback. **Since 2026-11-14 (later entry) the crossing chances are member counts**: the share of the 50 peaks reaching a level, in 2 % steps; the fallback band keeps its smoothed CDF. | gauge-calibrated |
+| `deep_zone` | **off** (capacity 0; was 4 in, et_coeff 1.0, gate_exp 4) | **Off since 2026-11-28** (capacity 0): fitted to a fall that only looked dry because of the over-read rain. **New 2026-11-14.** Deficit-gated recharge: percolation refills the deep zone before recharging groundwater; deep roots draw it down only for ET the soil can't meet. Hand-fitted to June 2026 (3.52 cfs vs 3.7 target) against the eight fall 2026 storms (0.24 ft modeled vs ~0.09 measured, from 1.00). capacity 2–6 in and gate_exp 1–2 fit about as well. **2026-11-27:** gate_exp 2 → 4 against the survey's lower June target (3.10 cfs): June 3.35, fall storms closer, November unchanged. | provisional |
+| `ensemble_rain.calibration_by_day` | per lead day, e.g. day 1 mean_scale **0.92**, spread_scale **0.62**, added_spread **0.28**, size_exp **1.4** (was 0.945 / 0.889 / 0.218, no size_exp) | **Refit 2026-11-28 against the corrected gauge with a storm-size exponent (`size_exp` 1.4)**; values in the 2026-11-28 entry. **New 2026-11-14.** Square-root-space bias/spread correction of the 50 ECMWF members that now drive the live forecast. Fitted by quantile score to the gauge over 531 runs (2026-02-21 to 11-13); out of sample it leaves 9–13 % of forecast-wet periods above the 90th percentile (raw 25–26 %). Replaces `uncertainty.lead_ratio_by_day` live; that band is now only the fallback. **Since 2026-11-14 (later entry) the crossing chances are member counts**: the share of the 50 peaks reaching a level, in 2 % steps; the fallback band keeps its smoothed CDF. | gauge-calibrated |
 | `spillway.leakage.cfs_per_ft2` | **0.0** (no seam seepage) | 0.0557 → 0.040 (06-12) → **0 (2026-11-04)**: with open-water evaporation in the lake balance the 3-log dry-equilibrium holds at 339.667 ft with no seepage — the ~0.6 cfs once attributed to leakage was evaporation. Operator: no outflow through the boards (2026-11-04); a small leak under the boards seen since (2026-11-27 entry), ~0.003–0.01 cfs, too small to matter. Mechanism kept for a future gauge-clean re-fit; below the documented 0.5–2.0 cfs seepage bounds, which are not enforced. | gauge + operator consistent |
 | `lake_evaporation_in_per_day` | monthly table, 0.03–0.17 in/day | **New 2026-11-04.** Jun–Aug: FAO-56 reference ET from the carport T/RH + WH85 wind, cross-checked by the no-outflow Jul–Aug drawdown (0.14–0.18 in/day). Sep–Nov: mass transfer from the lake probe (lake 2–3 °C warmer than the air). Dec–May extrapolated. | measured Jun–Nov; provisional Dec–May |
 | `baseflow_assimilation` | 7-day window; gates rain ≤ 1.5 in, quickflow ≤ 0.5 cfs, SE ≤ 0.5 cfs, 0.05 ft below crest; scale 0–3 | **Active again on corrected rain (2026-11-28).** **New 2026-11-05.** Scales the replayed groundwater store at T0 to the lake's measured water balance (stopgap for the single store's fall over-delivery). Gates set from the Jul–Nov 2026 archive. **Mostly idle since 2026-11-14:** with the deep zone the replayed fall baseflow is below its 0.1 cfs floor. | provisional |
-| `seasonal_agw_default_in` | seasonal table | Standing-baseflow seed so the slow store isn't empty at the start of every prediction (the short hindcast can't charge a multi-week store). Provisional magnitudes from a recharge-fraction estimate; the **seed sets the baseline, not the post-rain trend** (that's `PERC_coeff`). | provisional |
+| `seasonal_agw_default_in` | seasonal table (×1.507 for AGWRC 0.98, 2026-11-28) | Standing-baseflow seed so the slow store isn't empty at the start of every prediction (the short hindcast can't charge a multi-week store). Provisional magnitudes from a recharge-fraction estimate; the **seed sets the baseline, not the post-rain trend** (that's `PERC_coeff`). | provisional |
 | `hspf.IRC_per_day` | 0.5 | Brief Till value. Fast interflow, ~1-day half-life. **Note:** higher IRC = *faster* drain in this model (`1-(1-IRC)^(dt/24)`). | brief |
 | `spillway` weir law | exponent **1.5**, C≈1.9 | **Corroborated** — both legs independently imply the same C≈1.9; enforced by `test_m6_physical_crest_lengths_corroborate_reported_capacity`. Do **not** change the exponent to reduce spill without strong cause; it breaks that corroboration. | corroborated |
 | `spillway.overtopping.bridge_deck_elev_ft` | **342.7** (= crest 342.2 + 0.50 ft) | **EAP-grounded.** The crest sags to a low point ~25 ft east of the bridge (overtopping starts) and rises 0.50 ft to the bridge deck (full crest engaged). Low point anchored to the established dam-crest 342.2; the **0.50 ft sag→bridge interval** is the EAP's solid *relative* number (sensor 3.90→4.40 ft). Effective weir length grows linearly 0→60 ft over that interval. | EAP-grounded (relative); absolute tied to dam-crest |
@@ -2381,9 +2381,66 @@ the `spread` middle peak 2.83 → 2.87 ft, option overtop 26/18/14 %; the exampl
 **Deploy needs, in order:** `lake-rise correct-archive-rain --apply` on the NAS archive (once, with
 a backup), then the deploy. Until then the live service mixes raw and corrected rain.
 
+### 2026-11-28 — Review fixes (Fable / GPT-6-Astra review of the rain correction and refit)
+
+Reviewed by codex gpt-6-astra and Claude Fable (code and decisions). Rulings on Astra's findings:
+
+- **Archive correction could double-correct after an interruption** (fixed). Each day file's raw
+  form is now copied to `.rain_raw/` before it is rewritten, and corrected values are always
+  computed from that raw copy; hours appended later are kept. Re-running, or re-running after an
+  interruption, changes nothing. Tests cover a repeat, an interrupted run and appended hours.
+- **Correction and the running service** (procedure). Archive writes are serialized only within
+  one process, so the correction runs with the service stopped, and the new service (which
+  corrects pre-cutover hours on the way in) starts after it. The deploy follows that order.
+- **Monthly-total fallback reintroduced raw rain** (fixed). The ~20-day "older block" subtracted the
+  corrected recent window from the gauge's uncorrected monthly total. It now subtracts the window
+  as recorded and corrects the remainder.
+- **`seasonal_agw_default_in` was derived at AGWRC 0.97** (fixed). Rescaled ×1.507 so the seed keeps
+  its documented baseflow targets at 0.98. June 13 3.07 → 3.13 cfs; everything else within
+  0.01 ft; `PERC_coeff` stays 0.30; Step 6 342.89, dry equilibrium 339.761.
+- **The forecast tail was not shown safe** (fixed with a margin). Re-tested on the 10 independent
+  wettest 3-day storms, each scored with fits that left out its month: the pure storm-size fit
+  left Nov 13 and Mar 23 with 2 of 50 members at or above what fell (median 7/50). `added_spread`
+  +0.10 on every day gives median 13/50 and at least 6/50 per storm for a 1–2 % worse quantile
+  score (+0.20: 16/50, 5–9 % worse; raw ECMWF 17/50, 30–50 % worse). Adopted +0.10.
+- **The cutover hour is scaled whole** (ruled: note). Hours are classed by their start, so the
+  07:00Z hour on Nov 28 is corrected although the gains took effect at 07:50. The gauge recorded
+  0.004 in in that hour (one tick, at 07:50:03): the error is 0.001 in. Not worth sub-hour logic.
+- **The correction is fitted on November and applied year-round** (ruled: provisional). Monthly
+  corrected/county ratios run 0.56–1.46 (Oct 0.64 of Brightwater, Aug 0.56 of the county mean),
+  within the county gauges' own spread but not proof. Treat the correction as provisional: after
+  each storm compare the gateway-corrected rain with Brightwater (top open item).
+- **In-sample results presented as validation** (ruled: wording). The subsurface backtests chose
+  the parameters, so they are calibration checks, not validation; the next storms are the test.
+
+**Claude Fable's review** (same range, code and decisions). Beyond the points Astra also raised
+(the seed table, the monthly fallback, the archive correction's restart safety, the forecast tail):
+- **Correction order with the service** (procedure, binding): the new service's startup backfill
+  re-pulls HA statistics and corrects pre-cutover hours on the way in. If it ran before the
+  archive correction, the correction would scale those hours again. So: stop the service, run
+  `correct-archive-rain` (it copies the true raw shards first), then start the new service.
+- **The live forecast is biased low until this deploys** (operational): since 07:50Z the gateway
+  sends corrected rain to a calibration fitted to raw rain. Fix = deploy.
+- **The forecast centre is unbounded for heavy days** (ruled: keep). `size_exp` grows days above
+  ~1.5 in (×1.9 at 8 in/day), past anything observed. That errs toward over-forecasting the
+  storms that threaten the dam; not clamped. The tail margin above addresses the moderate-forecast /
+  big-outcome case.
+- **AGWRC 0.98 depends on the spring correction** (checked). With Feb–Jun rain raised 9 % to the
+  county level, June 13 is 3.39 cfs at 0.98 and 2.76 at 0.975; 0.98 is still the closer. It is
+  pinned by one June event through a provisional spring correction.
+- **Band-3+ gain** (note): the device's 0.55 sits above both fits (0.44 / 0.39), so rain above
+  ~10 mm/h may still read 25–40 % high. Check against Brightwater on the first heavy storm.
+- **Stale Value column** (fixed in the parameter table) and **thin entry-point tests** (a
+  `_trailing_rain` test added).
+- **Step 6 doesn't cover the live early-winter state** (open, the operator's decision). The anchor
+  starts with the soil full. Run from the model's replayed state, the design storm (10.3 in) peaks
+  at 2.34 ft stick from Nov 1, 2.59 from Nov 15 and 3.08 from Nov 27 (previous settings: 3.30 /
+  3.56 / 3.92). The 8-in soil is data-supported but the wet-up is unobserved; Fable suggests a
+  cautious soil floor (e.g. 70 % in Nov–Mar) until it is.
+
 ## Structural findings & open items
 
-- **Rain gauge over-reads (top open item, 2026-11-28; gains set, correction built, recalibration done — deploy and the NAS archive correction pending).** The `gw3000b` piezo reads ~1.4–2× the
+- **Rain gauge over-reads (top open item, 2026-11-28; gains set, correction built, recalibration done).** The correction is provisional: after each storm, compare our gateway-corrected rain with Brightwater (county G_ID 2116) and the gauge-derived calibrations with the new storm. The `gw3000b` piezo reads ~1.4–2× the
   county's Cottage Lake and Hollywood Hill gauges (entry above). Decide the fix (the piezo's gain,
   the county gauge as the rain source, or a correction), then refit `calibration_by_day` and
   re-derive the subsurface calibrations on corrected rain.

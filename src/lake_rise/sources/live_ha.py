@@ -482,24 +482,27 @@ class LiveHASource:
 
     # --- assembly -------------------------------------------------------------------
 
-    def _trailing_rain(self, now: datetime) -> tuple[list[float], bool]:
+    def _trailing_rain(self, now: datetime) -> tuple[list[float], bool, float]:
         """The hindcast's trailing hourly rain: the accumulator's per-hour rise over the last
         ``trailing_days``, ending at ``floor_hour(now)``. The window starts on the hour so HA's
         start-state row is the first hour's baseline. Returns ``(series, degraded)``; ``degraded``
         means the history couldn't be retrieved, or the accumulator was unavailable for
-        ``RAIN_GAP_DEGRADED_HOURS`` or more (those hours drive the model as 0.0)."""
+        ``RAIN_GAP_DEGRADED_HOURS`` or more (those hours drive the model as 0.0). The third value
+        is the window's total as the gauge recorded it, before ``rain_correction``: the monthly
+        accumulator it is compared with is uncorrected too."""
         start = floor_hour(now - timedelta(days=self.cfg.trailing_days))
         try:
             states = parse_ha_states(self._get_history(self.cfg.rain_sensor, start, now))
         except httpx.HTTPError:
             states = []                    # degrade, don't crash the whole prediction
         if not any(v is not None for _, v in states):
-            return [0.0] * len(hour_grid(start, now)), True
+            return [0.0] * len(hour_grid(start, now)), True, 0.0
         # Readings from before the gauge's gains were set are corrected (rain_correction).
-        hourly = correct_hourly(self.art, hour_grid(start, now),
-                                rain_hourly_from_daily_accumulator(states, start, now))
+        raw = rain_hourly_from_daily_accumulator(states, start, now)
+        hourly = correct_hourly(self.art, hour_grid(start, now), raw)
         gaps = _rain_gap_hours(states, start, hourly)
-        return [0.0 if r is None else r for r in hourly], gaps >= RAIN_GAP_DEGRADED_HOURS
+        return ([0.0 if r is None else r for r in hourly], gaps >= RAIN_GAP_DEGRADED_HOURS,
+                sum(r or 0.0 for r in raw))
 
     def _stop_log_count(self, now: datetime) -> int:
         return self._stop_log_count_source(now)[0]
@@ -529,7 +532,7 @@ class LiveHASource:
 
         reading = self._smoothed_reading(now) if lake_reading_ft is None else lake_reading_ft
 
-        trailing, rain_degraded = self._trailing_rain(now)
+        trailing, rain_degraded, _ = self._trailing_rain(now)
         # rainfall_has_gaps = an ACTUAL failure of the driving data, not a proxy: the rain
         # history couldn't be retrieved or the accumulator was unavailable for a real stretch
         # (a dry-but-healthy accumulator just holds its value, so this is NOT confounded with
@@ -615,7 +618,7 @@ class LiveHASource:
         event_in = _bucket(self.cfg.rain_event_sensor)
 
         # --- recent hourly series (~10d) ------------------------------------------
-        recent_hourly, rain_degraded = self._trailing_rain(now)
+        recent_hourly, rain_degraded, recent_raw_in = self._trailing_rain(now)
         # Rain history unretrievable / accumulator unavailable for a real stretch (not dry
         # weather); OR the lake gauge is stale. Either degrades the state estimate -> floored.
         has_gaps = rain_degraded or lake_stale
@@ -626,11 +629,15 @@ class LiveHASource:
         older_block_in: float = 0.0
         older_block: list[float] = []
         if month_in > 0:
-            older_total = max(0.0, month_in - sum(recent_hourly))
+            # The monthly accumulator is the gauge's own count, so subtract the recent window as
+            # recorded, then correct the remainder like any pre-cutover reading (rain_correction).
+            older_raw = max(0.0, month_in - recent_raw_in)
             older_hours = 20 * 24
-            per_hour = older_total / older_hours
-            older_block = [per_hour] * older_hours
-            older_block_in = older_total
+            recent_start = floor_hour(now - timedelta(days=self.cfg.trailing_days))
+            older_block = correct_hourly(
+                self.art, hour_grid(recent_start - timedelta(hours=older_hours), recent_start),
+                [older_raw / older_hours] * older_hours)
+            older_block_in = sum(older_block)
 
         trailing_rainfall_in = older_block + recent_hourly
 

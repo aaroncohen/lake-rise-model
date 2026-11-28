@@ -33,7 +33,8 @@ gauge-derived analysis with provenance.
   the gateway since then; earlier readings are scaled by `piezo_rain_correction`
   (`rain_correction`), applied wherever HA rain enters (`sources.live_ha`, the lake-filter study)
   and once to the stored archive (`lake-rise correct-archive-rain`). Never fit anything on
-  uncorrected rain. Check the gauge against the county gauges after storms; if the gains are
+  uncorrected rain. The correction is provisional: check the gauge against the county gauges
+  (Brightwater first) after storms. Run `correct-archive-rain` with the service stopped. If the gains are
   changed on the gateway, the correction needs a new cutover, not an edit of the old one.
 - **Stop-log crests come from the 2026-11-25 laser survey, per spillway** (`stop_logs`, in stick
   ft): counted the EAP's way, 1 log = main 0.98 / aux 0.99; winter normal 1, summer normal 2;
