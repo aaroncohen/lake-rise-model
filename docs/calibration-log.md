@@ -2274,7 +2274,7 @@ carry the over-read; and the subsurface calibrations (`PERC_coeff`, `deep_zone`,
 2026-11-28 `LZSN_in` / `LZETP` / ET change) were fitted on inflated rain. They need re-deriving
 once the rain is corrected.
 
-### 2026-11-28 — Rain gauge gains set; earlier readings corrected (not yet deployed)
+### 2026-11-28 — Rain gauge gains set; earlier readings corrected (deployed 2026-11-28)
 
 **Gains set on the gateway** at 2026-11-27 23:50 PST (read back from `get_piezo_rain`):
 Rain1–Rain5 = 0.70 / 0.60 / 0.55 / 0.55 / 0.55. Ecowitt's bands are by the sensor's
@@ -2301,7 +2301,7 @@ corrected rain before deploying**, then refit `calibration_by_day` against the c
 Until deployed, the live service mixes raw rain (before the cutover) with corrected rain (after
 it), so new rain reads ~0.6× against a calibration fitted to raw readings.
 
-### 2026-11-28 — Every rain-based calibration revisited on corrected rain (not yet deployed)
+### 2026-11-28 — Every rain-based calibration revisited on corrected rain (deployed 2026-11-28)
 
 **Scope.** An inventory of the log, the artifact comments and the code found these decisions
 resting on the gauge's rain (~1.6× high since February; pre-2026-11-04 fits ~2.5×): `PERC_coeff`,
@@ -2436,7 +2436,18 @@ Reviewed by codex gpt-6-astra and Claude Fable (code and decisions). Rulings on 
   starts with the soil full. Run from the model's replayed state, the design storm (10.3 in) peaks
   at 2.34 ft stick from Nov 1, 2.59 from Nov 15 and 3.08 from Nov 27 (previous settings: 3.30 /
   3.56 / 3.92). The 8-in soil is data-supported but the wet-up is unobserved; Fable suggests a
-  cautious soil floor (e.g. 70 % in Nov–Mar) until it is.
+  cautious soil floor (e.g. 70 % in Nov–Mar) until it is. **Ruling (operator, 2026-11-28):
+  deploy as fitted, no floor.** Watch the first big storms; revisit if the wet-up is late or abrupt.
+
+### 2026-11-28 — Deployed: rain correction and refit
+
+Order as planned: the NAS service was stopped; the archive was backed up
+(`continuous.bak-2026-11-28.tgz` in the deploy dir) and corrected on a copy with
+`correct-archive-rain --apply`: 813 rain hours in 138 day files, 33.39 in → 21.18 in (a second run
+changed nothing); the copy went back to the NAS (`.rain_raw/` holds the 138 raw day files) and the
+new image started after it. Main at 3889acd; 652 tests, Step 6 342.89, dry equilibrium 339.761.
+Health OK with anchors passing; the deployed artifact carries AGWRC 0.98, PERC 0.30, LZSN 8, the
+deep zone off, the 07:50Z cutover and `size_exp` 1.4. First live reading 1.02 ft stick.
 
 ## Structural findings & open items
 
