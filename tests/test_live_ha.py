@@ -135,6 +135,13 @@ def live_source(art):
     return LiveHASource(art, cfg, client=client)
 
 
+def _eap_era(art):
+    """The artifact with the helper still in its EAP-logs era (no switch to main counts), so a
+    test of that era doesn't depend on today's date."""
+    return art.model_copy(update={"stop_logs": art.stop_logs.model_copy(
+        update={"main_counts_from": None})})
+
+
 def _seasonal(art):
     now = datetime.now(timezone.utc)
     return default_stop_logs(art.stop_logs, now.month, now.day)
@@ -153,9 +160,9 @@ def test_fetch_snapshot(live_source, art):
     ("1.0", StopLogSetting(2, 1)), ("0", StopLogSetting(2, 0)), ("3", StopLogSetting(4, 3)),
     ("7", None), ("unavailable", None)])
 def test_stop_log_helper_overrides_the_seasonal_default(art, monkeypatch, helper_state, expected):
-    """The operator's helper wins (in the artifact's era it still holds EAP logs, mapped to both
-    spillways); a missing or out-of-range value falls back to the date-based default rather than
-    failing the forecast."""
+    """The operator's helper wins (in its EAP-logs era, mapped to both spillways); a missing or
+    out-of-range value falls back to the date-based default rather than failing the forecast."""
+    art = _eap_era(art)
     monkeypatch.setitem(_BUCKET_STATES, "input_number.crystal_lake_stop_logs", helper_state)
     client = httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test")
     cfg = HAConfig(base_url="http://test", token="x",
@@ -184,6 +191,7 @@ def _per_spillway(art):
 
 
 def test_stop_log_count_from_the_helper_is_not_a_default(art, monkeypatch):
+    art = _eap_era(art)
     src = _stop_log_source(art, monkeypatch, "1.0")
     snap = src.fetch_snapshot()
     assert (snap.stop_logs, snap.stop_logs_is_default) == (StopLogSetting(2, 1), False)
@@ -215,6 +223,7 @@ def test_the_helpers_give_each_spillway_its_count_in_their_era(art, monkeypatch,
 
 
 def test_the_aux_helper_is_ignored_while_the_main_helper_holds_eap_logs(art, monkeypatch):
+    art = _eap_era(art)
     snap = _stop_log_source(art, monkeypatch, "2.0", aux="0", blocked="on").fetch_snapshot()
     assert snap.stop_logs == StopLogSetting(3, 2, True)      # EAP 2 logs; the switch still counts
 
@@ -509,6 +518,7 @@ def test_fetch_backtest_stop_log_override(art):
 
 
 def test_fetch_backtest_without_an_override_uses_the_helpers(art, monkeypatch):
+    art = _eap_era(art)        # the helper's "0" below is EAP logs
     client = httpx.Client(transport=httpx.MockTransport(_backtest_handler), base_url="http://test")
     src = LiveHASource(art, HAConfig(base_url="http://test", token="x"), client=client)
     t0 = datetime.now(timezone.utc) - timedelta(hours=3)
@@ -1055,6 +1065,7 @@ def test_a_stop_log_change_cuts_the_filters_history(art, monkeypatch):
     from lake_rise.geometry import control_elev_for_stop_logs
     from lake_rise.lake_filter import estimate_lake
 
+    art = _eap_era(art)        # the helper's 3 -> 2 is EAP logs
     monkeypatch.setitem(_BUCKET_STATES, _HELPER, "2.0")
     src = _filter_source(
         art,

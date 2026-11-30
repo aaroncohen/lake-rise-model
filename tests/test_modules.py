@@ -343,13 +343,14 @@ def test_the_blocked_switch_carries_through_every_era(art):
         assert sl.setting_from_record(2, 1, None, at).main_blocked is False
 
 
-def test_the_artifacts_helper_still_holds_eap_logs_after_the_board_era(art):
-    """``main_counts_from`` is unset in the artifact: every reading since the board era is EAP
-    logs, mapped to both spillways."""
+def test_the_artifacts_helper_eras_meet_at_the_switch_to_main_counts(art):
+    """The helper held EAP logs from the board era until the switch to the main's own count
+    (2026-11-29 23:00 PST, the hour its value changed from 1 to 2): the winter setting reads the
+    same either side of the switch."""
     sl = art.stop_logs
-    later = sl.board_counts_before + timedelta(days=30)
-    assert sl.setting_from_record(1, 0, None, later) == StopLogSetting(2, 1)
-    assert sl.setting_from_record(2, None, None, later) == StopLogSetting(3, 2)
+    before = sl.main_counts_from - timedelta(hours=1)
+    assert sl.setting_from_record(1, None, None, before) == StopLogSetting(2, 1)
+    assert sl.setting_from_record(2, 1, True, sl.main_counts_from) == StopLogSetting(2, 1, True)
 
 
 @pytest.mark.parametrize("current, options", [

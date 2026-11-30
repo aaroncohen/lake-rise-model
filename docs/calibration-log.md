@@ -2492,6 +2492,17 @@ deep zone off, the 07:50Z cutover and `size_exp` 1.4. First live reading 1.02 ft
   options for every normal setting. For example, "Pull 1 log from the main and 2 from the aux
   (down to main 2 · aux 0)".
 
+**Switched over (2026-11-29, with the service stopped):**
+
+- Created `input_number.crystal_lake_aux_stop_logs` and set it to 1.
+- Created `input_boolean.crystal_lake_main_spillway_blocked` and turned it **on**, from Klev's
+  visit.
+- Set `input_number.crystal_lake_stop_logs` from 1 (EAP logs) to **2** (the main's own count) at
+  23:10:19 PST.
+- `main_counts_from` is that hour's start (23:00 PST), because each archive hour holds the value at
+  its end. Minute rows between 23:00 and the change still read the old 1, as main 1; only a
+  lake-filter study over those ten minutes would see that.
+
 **Open:**
 
 - Turn the blocked switch off after the Dec 12 flush, and confirm the main flows.

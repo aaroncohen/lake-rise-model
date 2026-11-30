@@ -179,8 +179,10 @@ def test_from_archive_freezes_the_archived_aux_count_and_blocked_switch(art):
         HourSample(hour=(start + timedelta(hours=i)).isoformat(), elev_ft=338.9, rain_in=0.0,
                    stop_log_count=3, aux_stop_log_count=1, main_blocked=True)
         for i in range(int((end - start).total_seconds() // 3600) + 1)])
-    eap_era = SR.from_archive(art, rec, t0, end, label="a")
-    assert SR.record_stop_logs(art, eap_era) == StopLogSetting(4, 3, True)        # 3 EAP logs
+    eap = art.model_copy(update={"stop_logs": art.stop_logs.model_copy(
+        update={"main_counts_from": None})})
+    eap_era = SR.from_archive(eap, rec, t0, end, label="a")
+    assert SR.record_stop_logs(eap, eap_era) == StopLogSetting(4, 3, True)        # 3 EAP logs
     per = art.model_copy(update={"stop_logs": art.stop_logs.model_copy(
         update={"main_counts_from": start})})
     captured = SR.from_archive(per, rec, t0, end, label="a")
