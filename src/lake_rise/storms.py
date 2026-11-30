@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from . import historical
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 from .bundle import InputBundle, ScenarioRain
 from .presets import build_storm
 from .scenarios import synthesize_scenarios
@@ -54,7 +54,7 @@ def bundle_for_storm(
     series: list[float],
     *,
     current_elevation_abs_ft: float,
-    stop_log_count: int,
+    stop_logs: StopLogSetting,
     month: int,
     as_of: datetime,
     initial_sm_in: float | None = None,
@@ -71,7 +71,7 @@ def bundle_for_storm(
     return InputBundle(
         as_of=as_of,
         current_elevation_abs_ft=current_elevation_abs_ft,
-        stop_log_count=stop_log_count,
+        stop_logs=stop_logs,
         forecast_scenarios=scenarios,
         initial_sm_in=initial_sm_in,
         initial_s_if_in=initial_s_if_in,

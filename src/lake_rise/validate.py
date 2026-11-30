@@ -33,7 +33,7 @@ def run_step6(art: Artifact) -> tuple[float, list[model.StepRecord]]:
 def run_dry_equilibrium(art: Artifact, hours: int = 72) -> tuple[float, list[model.StepRecord]]:
     """Summer normal stop logs, no rain. Lake should rest near the spill crest."""
     start = datetime(2026, 7, 1)
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(installed=True))
     state = model.initial_state(art, h0=control.spill_start_ft, sm0=art.seasonal_sm_default(7), s_if0=0.0,
                                 month=start.month)
     _, records = model.run(art, state, sim.dry(hours), start, control)
@@ -56,7 +56,7 @@ def run_anchors(art: Artifact) -> list[AnchorResult]:
     final, _ = run_dry_equilibrium(art)
     lo, hi = vt.dry_equilibrium_summer_ft
     results.append(AnchorResult(
-        name=f"Dry-weather equilibrium ({art.stop_logs.summer_count} logs, summer)",
+        name=f"Dry-weather equilibrium ({art.stop_logs.seasonal_default(installed=True).label()}, summer)",
         target=f"{lo:.2f}–{hi:.2f} ft",
         observed=f"{final:.3f} ft",
         passed=lo <= final <= hi,

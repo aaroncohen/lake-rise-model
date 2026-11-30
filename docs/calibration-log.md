@@ -52,7 +52,7 @@ as usual.
 | `hspf.IRC_per_day` | 0.5 | Brief Till value. Fast interflow, ~1-day half-life. **Note:** higher IRC = *faster* drain in this model (`1-(1-IRC)^(dt/24)`). | brief |
 | `spillway` weir law | exponent **1.5**, C≈1.9 | **Corroborated** — both legs independently imply the same C≈1.9; enforced by `test_m6_physical_crest_lengths_corroborate_reported_capacity`. Do **not** change the exponent to reduce spill without strong cause; it breaks that corroboration. | corroborated |
 | `spillway.overtopping.bridge_deck_elev_ft` | **342.7** (= crest 342.2 + 0.50 ft) | **EAP-grounded.** The crest sags to a low point ~25 ft east of the bridge (overtopping starts) and rises 0.50 ft to the bridge deck (full crest engaged). Low point anchored to the established dam-crest 342.2; the **0.50 ft sag→bridge interval** is the EAP's solid *relative* number (sensor 3.90→4.40 ft). Effective weir length grows linearly 0→60 ft over that interval. | EAP-grounded (relative); absolute tied to dam-crest |
-| `stop_logs` (per-spillway crests) | 1 log: main **0.98**, aux **0.99** ft stick; **0.417 ft (5 in) per log**; winter normal **1**, summer normal **2** | **Laser-level survey, 2026-11-25** (user). Counted the EAP's way: "1 log" = the aux's single log + the main's three 3.5-in base boards. Each log raises both ~5 in; 0 logs = the aux log out (aux 0.573) with the main's base boards in (main 0.98). Below 1 log the legs differ; the main's bottom base board is mortared, so in an emergency only two boards come out (main 0.397). Replaces the EAP-derived board heights (2026-11-05). | measured (crests); log height approximate |
+| `stop_logs` (per-spillway crests and counts) | **Main** (logs above its mortared 3.5-in base board): winter **2** (crest **0.98**), summer **3** (1.397); 1 = 0.688, 0 = 0.397. **Aux**: winter **1** (**0.99**), summer **2** (1.407), 0 = 0.573. Logs 3.5 in (main's two) / ~5 in (others) | **Laser-level survey, 2026-11-25** (user) for the crests; **counting per spillway, 2026-11-29** (Klev's dam visit; user). The EAP's "winter 2 / summer 3" is the main's count. Replaces the single "EAP log" count of 2026-11-25 (1 = main 2 + aux 1), kept only to read history (`legacy_eap_counts`). Main below 2 is the EAP's emergency step. | measured (crests); 5-in log height approximate |
 | `spillway.{primary,auxiliary}.rated_crest_elev_ft` | 338.8 / 340.0 | The crests the documented 110 / 40 cfs were rated over; they set each leg's C (~1.9) and Step 6's spillway only. Since 2026-11-25 both legs spill over their surveyed stop-log crests; the aux is no longer a fixed 340.0. | reasoned (documented ratings) |
 | `lake_filter` | **dry weather only** (P16); `wet_window_hours` **3**, `offset_minutes` **30**, `rate_sd_wet_ft_per_min` 1e-4, `wet_full_in` 0.1; the rest the prototype's | **New 2026-11-15; dry-only since 2026-11-16 (user).** The live lake reading's Kalman filter (docs/plans/lake-filter.md). Any rain, or unknown or stale rain, within `wet_window_hours` gives no estimate, so the live reading is the 30-min median; the wet values only shape the transition back to dry. Picked by `lake-rise lake-filter-study` (216 combinations, every one passing P12; pick: p99 no worse than the median's, then coverage): dry jitter 0.009 ft against the median's 0.025, p99 0.039 against 0.040, the live anchor on 49 % of hourly calls. Known limit: a rise while the rain gauge reads zero. Re-run after the first wet-season storm and the laser remount. | provisional (synthetic storms on real noise) |
 | `datum.sensor_to_absolute_offset_ft` | 338.375 | **Unconfirmed within ~0.12 ft.** Two soft anchors disagree (see 2026-06-11 entry). Left unchanged pending a clean crest-crossing reading. | provisional / watch for drift |
@@ -2448,6 +2448,55 @@ changed nothing); the copy went back to the NAS (`.rain_raw/` holds the 138 raw 
 new image started after it. Main at 3889acd; 652 tests, Step 6 342.89, dry equilibrium 339.761.
 Health OK with anchors passing; the deployed artifact carries AGWRC 0.98, PERC 0.30, LZSN 8, the
 deep zone off, the 07:50Z cutover and `size_exp` 1.4. First live reading 1.02 ft stick.
+
+### 2026-11-29 — Stop logs counted per spillway; the main is blocked by debris (observation)
+
+**Observed (Klev, dam visit 2026-11-29 ~10:40 PST; user's reply the same evening):**
+
+- The lake was at about **0.97 ft** stick, the winter pool.
+- The **aux was just barely overflowing**, consistent with its winter crest (0.99 surveyed).
+- The **main has 2 stop logs installed at the winter height, on its base board, but no water was
+  going over it**: debris under the bridge holds the water back. Nathan and others plan to flush it
+  on **Dec 12**.
+- That clears up the counting. The EAP's "winter 2 logs / summer 3" counts the **main**: two
+  removable 3.5-in logs on the mortared base board in winter, a 5-in log on top in summer. The aux
+  carries one 5-in log in winter and two in summer. Below the winter setting the two spillways move
+  differently, so they need separate counts (user).
+
+**Change (model only; the EAP's levels, pool numbers and action text are unchanged):**
+
+- **Two counts.** `StopLogSetting(main, aux, main_blocked)` replaces the single count everywhere
+  (bundle, live reading, archive, storm records, API, field page, alert text).
+  - Per-leg geometry: the surveyed crest at the surveyed count, removable log heights bottom first,
+    and fixed boards.
+  - Seasonal defaults: winter main 2 / aux 1, summer 3 / 2.
+  - Every crest the old count produced is reproduced exactly: old 0 = main 2 / aux 0,
+    1 = 2/1, 2 = 3/2, 3 = 4/3 (`legacy_eap_counts`). So history, the backtests and both anchors
+    are unchanged: Step 6 342.89, dry equilibrium 339.761.
+- **Home Assistant.**
+  - `input_number.crystal_lake_stop_logs` becomes the main's count. Its "boards" unit label stays;
+    it is set back to 2 at deploy.
+  - `input_number.crystal_lake_aux_stop_logs` is new.
+  - `input_boolean.crystal_lake_main_spillway_blocked` is new.
+  - The helper's history is read by era (`setting_from_record`):
+    - until 2026-11-27 20:52:40, main boards (a main count);
+    - then EAP logs;
+    - from `main_counts_from` (the deploy), the main's own count plus the aux helper.
+  - The live value now goes through the same reading as the history; it used to skip it.
+- **Main blocked.** The operator switch gives the main no flow (overtopping is unaffected), so the
+  forecast assumes the aux carries everything until the switch is turned off. The field page and the
+  alerts add "Clear the main spillway". The main is ~3/4 of the rated spillway capacity (110 of
+  150 cfs at 342 ft), so a storm before the Dec 12 flush could otherwise be badly under-forecast.
+  Whether debris passes water at higher heads is unknown; aux-only is the cautious reading.
+- **What-ifs and alert text** follow `pull_sequence` (4/3, 3/2, 2/1, 2/0), which gives the old
+  options for every normal setting. For example, "Pull 1 log from the main and 2 from the aux
+  (down to main 2 · aux 0)".
+
+**Open:**
+
+- Turn the blocked switch off after the Dec 12 flush, and confirm the main flows.
+- Confirm the summer setting on the next summer install: one 5-in log on each, crests 1.397 / 1.407.
+  The 2027 plan to level both crests at the main's height will need new heights then.
 
 ## Structural findings & open items
 

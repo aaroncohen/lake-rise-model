@@ -25,9 +25,12 @@ def _dir(directory: str | Path | None) -> Path:
 
 
 def entities(cfg) -> list[str]:
-    """The HA entities kept: raw and smoothed depth, rain, gauge freshness, stop logs."""
+    """The HA entities kept: raw and smoothed depth, rain, gauge freshness, both spillways'
+    stop logs and the main-blocked switch."""
     return [e for e in (cfg.lake_raw_sensor, cfg.lake_sensor, cfg.rain_sensor,
-                        cfg.lake_fresh_sensor, cfg.stop_log_helper) if e]
+                        cfg.lake_fresh_sensor, cfg.stop_log_helper,
+                        getattr(cfg, "aux_stop_log_helper", None),
+                        getattr(cfg, "main_blocked_helper", None)) if e]
 
 
 def _read(path: Path) -> dict[str, list[list[str]]]:

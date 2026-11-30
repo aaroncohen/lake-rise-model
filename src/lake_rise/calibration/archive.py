@@ -54,9 +54,11 @@ class HourSample(BaseModel):
     operator's template and the raw sensor reading the humidity is relative to, relative
     humidity, wind speed, and the near-shore lake water temperature.
 
-    ``stop_log_count`` is the operator's board count in effect at the end of the hour (the HA
-    stop-log helper; ``None`` before it existed or while unavailable) -- the spillway control
-    elevation a backtest or calibration of that hour should use."""
+    ``stop_log_count`` is the stop-log helper's value in effect at the end of the hour, stored
+    as recorded (old main boards, then EAP logs, then the main spillway's own count; read it
+    through ``geometry.recorded_stop_logs``); ``aux_stop_log_count`` and ``main_blocked`` are the
+    aux helper and the main-blocked switch. ``None`` before a helper existed or while
+    unavailable. Together they set the spillway crests a backtest of that hour should use."""
     hour: str                       # ISO-8601 hour (tz-aware), minute/second zeroed
     elev_ft: float | None = None
     rain_in: float | None = None
@@ -66,6 +68,8 @@ class HourSample(BaseModel):
     wind_mph: float | None = None
     water_temp_f: float | None = None
     stop_log_count: int | None = None
+    aux_stop_log_count: int | None = None
+    main_blocked: bool | None = None
 
     @property
     def elev_missing(self) -> bool:

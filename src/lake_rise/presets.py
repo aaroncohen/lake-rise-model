@@ -8,7 +8,7 @@ from statistics import NormalDist
 from typing import Callable
 
 from . import sim
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 
 
 def _triangular(total_in: float, hours: int, peak_hour: int) -> list[float]:
@@ -81,7 +81,7 @@ EXAMPLE_ELAPSED_H = 22
 EXAMPLE_DRY_BEFORE_H = 72
 EXAMPLE_HORIZON_H = 72
 EXAMPLE_START_ELEVATION_ABS_FT = 339.0   # before the storm: about 0.6 ft on the stick
-EXAMPLE_STOP_LOGS = 2                    # summer normal
+EXAMPLE_STOP_LOGS = StopLogSetting(3, 2)  # summer normal: main 3, aux 2
 EXAMPLE_PREVIOUS_SCALE = 0.8             # an hour earlier the forecast was this much smaller
 
 

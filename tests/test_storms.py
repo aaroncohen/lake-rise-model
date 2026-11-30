@@ -6,6 +6,7 @@ import pytest
 
 from lake_rise.predict import predict
 from lake_rise.storms import bundle_for_storm, storm_series
+from lake_rise.artifact import StopLogSetting
 
 
 def test_storm_series_modes_and_horizon(art):
@@ -39,7 +40,7 @@ def test_storm_series_unknown_keys_raise(art):
 def test_bundle_for_storm_bands_and_predicts(art):
     series = storm_series(art, preset="heavy_storm", horizon_h=72)
     bundle = bundle_for_storm(
-        art, series, current_elevation_abs_ft=341.0, stop_log_count=3,
+        art, series, current_elevation_abs_ft=341.0, stop_logs=StopLogSetting(4, 3),
         month=1, as_of=datetime(2026, 1, 15))
     names = [s.name for s in bundle.forecast_scenarios]
     assert names == ["low", "median", "high"]
@@ -56,6 +57,6 @@ def test_bundle_for_storm_bands_and_predicts(art):
 def test_bundle_for_storm_no_band_repeats_series(art):
     series = storm_series(art, rate_in_per_hr=0.1, duration_h=6, horizon_h=24)
     bundle = bundle_for_storm(
-        art, series, current_elevation_abs_ft=340.0, stop_log_count=3,
+        art, series, current_elevation_abs_ft=340.0, stop_logs=StopLogSetting(4, 3),
         month=7, as_of=datetime(2026, 7, 15), band=False)
     assert all(s.hourly_in == series for s in bundle.forecast_scenarios)

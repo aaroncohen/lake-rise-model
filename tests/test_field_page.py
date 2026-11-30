@@ -15,6 +15,7 @@ import pytest
 
 from lake_rise import forecast_log
 from lake_rise.alerting.rules import evaluate
+from lake_rise.artifact import StopLogSetting
 from lake_rise.bundle import InputBundle, ScenarioRain
 from lake_rise.field import summarize
 from lake_rise.predict import predict
@@ -23,8 +24,8 @@ from test_ensemble_rain import _bundle, _storm
 
 NOW = datetime(2026, 11, 14, 13, tzinfo=timezone.utc)
 ABSOLUTE_ELEVATION = re.compile(r"\b3(39|4[0-3])\.\d")
-# Inches are written " (user, 2026-11-15), never "in"; "Stop logs: 3 in" means logs in place.
-INCHES_AS_IN = re.compile(r"(?<!logs: )\b\d+(?:\.\d+)? ?in(?:/hr?)?\b")
+# Inches are written " (user, 2026-11-15), never "in".
+INCHES_AS_IN = re.compile(r"\b\d+(?:\.\d+)? ?in(?:/hr?)?\b")
 # The forecast cases are "driest", "middle" and "wettest" (user, 2026-11-15): "dry" and "wet" read
 # as the weather.
 CASE_AS_DRY_WET = re.compile(r"\b(dry|wet)\b", re.I)
@@ -155,8 +156,8 @@ def _previous(art, bundle, *, middle_by_ft, overtop_pct):
 
 
 def _options(art, bundle):
-    return [(k, predict(bundle.model_copy(update={"stop_log_count": k}), art))
-            for k in range(bundle.stop_log_count - 1, -1, -1)]
+    return [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
+            for s in art.stop_logs.pull_options(bundle.stop_logs)]
 
 
 WATCH_STORM = [_storm(8.0)] * 11 + [_storm(4.0)] * 10 + [_storm(0.0)] * 29
@@ -337,7 +338,7 @@ def test_fallback(show, art, cfg):
     rain = {"low": 1.0, "median": 3.0, "high": 5.5}
     scenarios = [ScenarioRain(name=n, hourly_in=[0.0] * 3 + [total] + [0.0] * 68)
                  for n, total in rain.items()]
-    bundle = InputBundle(as_of=NOW, current_elevation_abs_ft=339.0, stop_log_count=3,
+    bundle = InputBundle(as_of=NOW, current_elevation_abs_ft=339.0, stop_logs=StopLogSetting(4, 3),
                          forecast_scenarios=scenarios)
     summary = _summary(art, cfg, bundle)
     assert summary.mode == "fallback"
@@ -381,10 +382,26 @@ def test_watch_with_change_shows_the_was_line_faster_actions_next_level_and_stop
     assert all(a.short in actions for a in summary.actions + summary.next_level.actions)
     assert page.get_by_test_id("next-level").inner_text() == "At 2.30 ft"   # Emergency Level 1
     stop_logs = page.get_by_test_id("stop-logs")
-    assert stop_logs.inner_text().startswith("Stop logs: 2 in")
+    assert stop_logs.inner_text().startswith("Stop logs: main 3 · aux 2")
     assert stop_logs.get_by_test_id("option-bar").count() == len(summary.stop_logs.options) == 3
-    captions = [t.text_content() for t in stop_logs.locator("svg text").all()]
-    assert {"Leave 2", "Pull 1", "Pull 2"} <= set(captions)
+    captions = [t.text_content() for t in stop_logs.get_by_test_id("option-caption").all()]
+    details = [t.text_content() for t in stop_logs.get_by_test_id("option-detail").all()]
+    assert captions == ["Leave", "Pull", "Pull"]
+    assert details == ["main 3 · aux 2", "1 main · 1 aux", "1 main · 2 aux"]
+
+
+def test_stop_logs_header_marks_the_default_and_a_blocked_main(show, art, cfg):
+    bundle = _bundle(WATCH_STORM).model_copy(update={"stop_logs": StopLogSetting(3, 2, True),
+                                                     "stop_logs_is_default": True})
+    summary = _summary(art, cfg, bundle, options=_options(art, bundle))
+    page = show("stop-logs-blocked", summary.model_dump_json())
+    header = page.get_by_test_id("stop-logs").inner_text().splitlines()[0]
+    assert header == "Stop logs: main 3 · aux 2 (default) · main blocked"
+    assert page.get_by_test_id("actions").inner_text().index("Clear the main spillway") < \
+        page.get_by_test_id("actions").inner_text().index("Pull 1 main + 2 aux logs")
+    page.get_by_test_id("details").click()
+    page.evaluate("document.querySelectorAll('.sec-h[aria-expanded=false]').forEach(h => h.click())")
+    assert "Stop logs: main 3 · aux 2 · main blocked (default)" in page.get_by_test_id("details-view").inner_text()
 
 
 def test_normal_shows_no_change_no_actions_and_no_stop_logs(show, art, cfg):
@@ -400,7 +417,8 @@ def test_normal_shows_no_change_no_actions_and_no_stop_logs(show, art, cfg):
 def test_stop_logs_hidden_when_pulling_changes_nothing(show, art, cfg):
     bundle = _bundle(WATCH_STORM)
     result = predict(bundle, art)
-    summary = _summary(art, cfg, bundle, result=result, options=[(k, result) for k in (2, 1, 0)])
+    summary = _summary(art, cfg, bundle, result=result,
+                       options=[(s, result) for s in art.stop_logs.pull_options(bundle.stop_logs)])
     page = show("stop-logs-unchanged", summary.model_dump_json())
     assert page.get_by_test_id("actions").is_visible()
     assert page.get_by_test_id("stop-logs").count() == 0
@@ -427,7 +445,7 @@ def _shot(page, name):
 
 
 def _no_forecast(art, cfg):
-    bundle = InputBundle(as_of=NOW, current_elevation_abs_ft=339.0, stop_log_count=3,
+    bundle = InputBundle(as_of=NOW, current_elevation_abs_ft=339.0, stop_logs=StopLogSetting(4, 3),
                          forecast_scenarios=[ScenarioRain(name=n, hourly_in=[])
                                              for n in ("low", "median", "high")])
     summary = _summary(art, cfg, bundle)

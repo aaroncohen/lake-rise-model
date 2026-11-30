@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..artifact import Artifact
+from ..artifact import Artifact, StopLogSetting
+from ..geometry import default_stop_logs
 from ..predict import PredictionResult, predict
 from ..storms import bundle_for_storm, storm_series
 from .channels.email_smtp import SMTPNotifier
@@ -105,7 +106,7 @@ def synthetic_decision(art: Artifact, config: AlertConfig,
     start = generated_at or datetime.now(timezone.utc).replace(microsecond=0)
     th = art.thresholds_abs_ft
     top = th.bridge_deck if th.bridge_deck is not None else th.dam_crest
-    current = art.spill_start_elev(art.stop_logs.summer_count)   # ~summer normal pool
+    current = art.spill_start_elev(art.stop_logs.seasonal_default(installed=True))   # ~summer pool
     peak = round(top + 0.3, 2)
 
     # One TriggeredThreshold per defined threshold label, with descending probabilities.
@@ -187,7 +188,7 @@ def preview_storm(
     config: AlertConfig,
     *,
     current_elevation_abs_ft: float,
-    stop_log_count: int = 3,
+    stop_logs: StopLogSetting | None = None,
     month: int = 1,
     preset: str | None = None,
     historical_id: str | None = None,
@@ -211,7 +212,8 @@ def preview_storm(
         start_offset_h=start_offset_h, horizon_h=horizon_h)
     bundle = bundle_for_storm(
         art, series, current_elevation_abs_ft=current_elevation_abs_ft,
-        stop_log_count=stop_log_count, month=month, as_of=as_of)
+        stop_logs=stop_logs or default_stop_logs(art.stop_logs, month, 15),
+        month=month, as_of=as_of)
     result = predict(bundle, art)
     decision = evaluate(result, bundle, art, config)
 

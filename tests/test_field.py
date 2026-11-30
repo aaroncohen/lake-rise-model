@@ -8,6 +8,7 @@ import pytest
 
 from lake_rise import forecast_log
 from lake_rise.alerting.rules import evaluate
+from lake_rise.artifact import StopLogSetting
 from lake_rise.bundle import ScenarioRain
 from lake_rise.field import summarize
 from lake_rise.observed import GaugeObservation
@@ -73,8 +74,7 @@ def test_an_artifact_without_a_bridge_deck_has_no_bridge_level(art, cfg, spread)
     high = art.thresholds_abs_ft.dam_crest + 1.0
     result = _with_peaks(art, spread, [339.0] * 49 + [high])
     summary = _summary(art, spread, cfg, result=result,
-                       options=[(k, predict(spread.model_copy(update={"stop_log_count": k}), art))
-                                for k in (2, 1, 0)])
+                       options=_options(art, spread))
     assert [lv.key for lv in summary.levels] == ["eap1", "early_warning", "eap2", "overtop"]
     assert summary.peak_levels[-1] == "overtop"
 
@@ -236,8 +236,8 @@ def _record(art, bundle, **changes):
 
 
 def _options(art, bundle):
-    return [(k, predict(bundle.model_copy(update={"stop_log_count": k}), art))
-            for k in range(bundle.stop_log_count - 1, -1, -1)]
+    return [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
+            for s in art.stop_logs.pull_options(bundle.stop_logs)]
 
 
 def test_change_shows_when_the_middle_moved_0_05_ft(art, cfg, spread):
@@ -256,9 +256,16 @@ def test_no_change_when_nothing_moved(art, cfg, spread, was_stick):
     assert _summary(art, spread, cfg, previous=_record(art, spread, **changes)).change is None
 
 
-def test_change_ignored_when_the_stop_log_count_differs(art, cfg, spread):
-    previous = _record(art, spread, middle_peak_ft=2.5 + OFF, stop_log_count=1)
+@pytest.mark.parametrize("was", [{"main": 2, "aux": 1, "main_blocked": False},
+                                 {"main": 3, "aux": 1, "main_blocked": False},
+                                 {"main": 3, "aux": 2, "main_blocked": True}])
+def test_change_ignored_when_the_stop_logs_differ(art, cfg, spread, was):
+    previous = _record(art, spread, middle_peak_ft=2.5 + OFF, stop_logs=was)
     assert _summary(art, spread, cfg, previous=previous).change is None
+    # The same setting still compares.
+    same = _record(art, spread, middle_peak_ft=2.5 + OFF)
+    assert same["stop_logs"] == {"main": 3, "aux": 2, "main_blocked": False}
+    assert _summary(art, spread, cfg, previous=same).change is not None
 
 
 def test_change_ignored_for_a_record_without_levels_pct(art, cfg, spread):
@@ -326,7 +333,7 @@ def test_actions_follow_the_email_rule_at_10_percent_overtop(art, cfg, quiet, p_
     result = _with_crest_chance(predict(quiet, art), p_crest)
     actions = _summary(art, quiet, cfg, result=result).actions
     assert [a.id for a in actions] == ids
-    assert [a.short for a in actions][:1] == (["Pull 2 stop logs"] if ids else [])
+    assert [a.short for a in actions][:1] == (["Pull 1 main + 2 aux logs"] if ids else [])
 
 
 def test_no_actions_when_normal(art, cfg, quiet):
@@ -374,20 +381,24 @@ def test_no_forecast_gives_actions_from_an_active_eap_level_and_no_next_level(
 
 def test_stop_log_options_hidden_when_pulling_changes_nothing(art, cfg, spread):
     result = predict(spread, art)
-    options = [(k, result) for k in (2, 1, 0)]
+    options = [(s, result) for s in art.stop_logs.pull_options(spread.stop_logs)]
     assert _summary(art, spread, cfg, result=result, options=options).stop_logs is None
 
 
 def test_stop_log_options_hidden_in_the_normal_state(art, cfg, quiet):
-    # Pulling all 3 logs lowers the quiet day's middle by 0.13 ft, yet a quiet day shows none.
+    # Pulling down to main 2 · aux 0 lowers the quiet day's middle, yet a quiet day shows none.
     assert _summary(art, quiet, cfg, options=_options(art, quiet)).stop_logs is None
 
 
-def test_stop_log_options_list_every_count_down_to_zero(art, cfg, spread):
+def test_stop_log_options_step_down_the_pull_sequence(art, cfg, spread):
     summary = _summary(art, spread, cfg, options=_options(art, spread))
     stop_logs = summary.stop_logs
-    assert stop_logs.logs_in == 2 and stop_logs.is_default is False
-    assert [o.logs_in for o in stop_logs.options] == [2, 1, 0]
+    assert (stop_logs.main, stop_logs.aux, stop_logs.main_blocked) == (3, 2, False)
+    assert stop_logs.label == "main 3 · aux 2" and stop_logs.is_default is False
+    assert [(o.main, o.aux) for o in stop_logs.options] == [(3, 2), (2, 1), (2, 0)]
+    assert [(o.caption, o.detail) for o in stop_logs.options] == [
+        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull", "1 main · 2 aux")]
+    assert [o.label for o in stop_logs.options] == ["main 3 · aux 2", "main 2 · aux 1", "main 2 · aux 0"]
     leave = stop_logs.options[0]
     assert (leave.dry_ft, leave.middle_ft, leave.wet_ft) == (
         summary.cases["dry"], summary.cases["middle"], summary.cases["wet"])
@@ -396,7 +407,7 @@ def test_stop_log_options_list_every_count_down_to_zero(art, cfg, spread):
 
 
 def test_default_count_is_marked(art, cfg, spread):
-    seasonal = spread.model_copy(update={"stop_log_count_is_default": True})
+    seasonal = spread.model_copy(update={"stop_logs_is_default": True})
     assert _summary(art, seasonal, cfg, options=_options(art, seasonal)).stop_logs.is_default
 
 
@@ -508,7 +519,7 @@ def test_already_over_the_crest_is_reached_not_a_time(art, cfg, high):
 
 def test_no_forecast_keeps_the_data_rows(art, cfg, make_bundle):
     bundle = _no_forecast(make_bundle, trailing_rainfall_in=[0.5] * 6 + [0.1] * 24,
-                          stop_log_count=2, stop_log_count_is_default=True)
+                          stop_logs=StopLogSetting(3, 2), stop_logs_is_default=True)
     summary = _summary(art, bundle, cfg, gauge_age_min=7)
     details = summary.details
     assert summary.mode == "no_forecast"
@@ -518,7 +529,11 @@ def test_no_forecast_keeps_the_data_rows(art, cfg, make_bundle):
         None, None, None)
     assert details.gauge_age_min == 7
     assert details.rain_gauge_24h_in == 2.4
-    assert (details.stop_log_count, details.stop_log_default) == (2, True)
+    assert (details.stop_logs_label, details.stop_logs_default, details.main_blocked) == (
+        "main 3 · aux 2", True, False)
+    blocked = _summary(art, bundle.model_copy(update={"stop_logs": StopLogSetting(3, 2, True)}),
+                       cfg).details
+    assert (blocked.stop_logs_label, blocked.main_blocked) == ("main 3 · aux 2 · main blocked", True)
     assert 0 <= details.soil_pct <= 100
 
 
@@ -536,3 +551,14 @@ def test_soil_percent_uses_lzsn_and_is_capped_at_100(art, cfg, spread, fraction,
     result = predict(spread, art).model_copy(
         update={"state_sm_in": fraction * art.hspf.LZSN_in})
     assert _summary(art, spread, cfg, result=result).details.soil_pct == pct
+
+
+def test_a_blocked_main_shows_in_the_options_and_puts_clearing_it_first(art, cfg, spread):
+    blocked = spread.model_copy(update={"stop_logs": StopLogSetting(3, 2, True)})
+    summary = _summary(art, blocked, cfg, options=_options(art, blocked))
+    assert summary.stop_logs.main_blocked is True
+    assert summary.stop_logs.label == "main 3 · aux 2"         # the header adds "main blocked"
+    assert [a.id for a in summary.actions][:2] == ["clear_main", "pull_logs"]
+    # With only the aux spilling the middle case peaks higher.
+    open_ = _summary(art, spread, cfg, options=_options(art, spread))
+    assert summary.cases["middle"] > open_.cases["middle"]

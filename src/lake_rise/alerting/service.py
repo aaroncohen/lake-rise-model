@@ -71,7 +71,7 @@ def _forecastless_bundle(art: Artifact, observation: GaugeObservation,
     """A bundle from the observed gauge alone (no forecast rain, flagged degraded), so an
     observed EAP notice can still be rendered when the forecast pipeline fails."""
     from ..bundle import ScenarioRain
-    from ..geometry import default_stop_log_count
+    from ..geometry import default_stop_logs
     from ..hourly import floor_hour
 
     now = observation.detected_at
@@ -79,7 +79,7 @@ def _forecastless_bundle(art: Artifact, observation: GaugeObservation,
     return InputBundle(
         as_of=floor_hour(now),
         current_elevation_abs_ft=observation.gauge_ft + art.datum.sensor_to_absolute_offset_ft,
-        stop_log_count=default_stop_log_count(art.stop_logs, now.month, now.day),
+        stop_logs=default_stop_logs(art.stop_logs, now.month, now.day),
         forecast_scenarios=[ScenarioRain(name=n, hourly_in=zeros) for n in ("low", "median", "high")],
         rainfall_has_gaps=True,
     )

@@ -28,7 +28,7 @@ def _bundle(art: Artifact, as_of: datetime, scale: float, elapsed_h: int
         control_elev=control_elev_for_stop_logs(art, EXAMPLE_STOP_LOGS))
     levels = [r.h for r in records]
     bundle = InputBundle(
-        as_of=as_of, current_elevation_abs_ft=levels[-1], stop_log_count=EXAMPLE_STOP_LOGS,
+        as_of=as_of, current_elevation_abs_ft=levels[-1], stop_logs=EXAMPLE_STOP_LOGS,
         trailing_rainfall_in=fallen, ensemble_cycle=as_of - timedelta(hours=6),
         ensemble_members=[ScenarioRain(name=f"member {i}", hourly_in=r)
                           for i, r in enumerate(members)])
@@ -45,8 +45,8 @@ def example_summary(art: Artifact, cfg, as_of: datetime) -> FieldSummary:
                         EXAMPLE_ELAPSED_H - 1)
     previous = forecast_log.forecast_record(before, predict(before, art),
                                             artifact_version=art.version, art=art)
-    options = [(k, predict(bundle.model_copy(update={"stop_log_count": k}), art))
-               for k in range(bundle.stop_log_count - 1, -1, -1)]
+    options = [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
+               for s in art.stop_logs.pull_options(bundle.stop_logs)]
     summary = summarize(
         result, bundle, evaluate(result, bundle, art, cfg), art, observation=None,
         trend_ft_per_h=levels[-1] - levels[-2], trend_was_ft_per_h=levels[-2] - levels[-3],

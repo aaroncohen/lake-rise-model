@@ -22,7 +22,7 @@ def reg():
 def _self_truth_record(art, label="s") -> SR.StormRecord:
     """A storm whose observed gauge is the model's own trajectory at the CURRENT parameters,
     so scoring at the current value gives ~0 error and any other value is worse."""
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     rs = datetime(2026, 3, 1, tzinfo=timezone.utc)
     t0 = rs + timedelta(hours=24)
     now = t0 + timedelta(hours=24)
@@ -35,7 +35,7 @@ def _self_truth_record(art, label="s") -> SR.StormRecord:
     return SR.StormRecord(label=label, captured_at=now.isoformat(), source="synthetic",
                           rain_start=rs.isoformat(), rain_hourly=rain, level_by_hour=truth,
                           t0=t0.isoformat(), now=now.isoformat(), control_elev=control.spill_start_ft,
-                          stop_log_count=art.stop_logs.summer_count, stop_log_unit="logs")
+                          stop_log_count=3, aux_stop_log_count=2, stop_log_unit="per_spillway")
 
 
 def test_sweep_structure_and_marks_current_and_prior(art, reg):
@@ -61,7 +61,7 @@ def _unscored_record(art, label="u") -> SR.StormRecord:
     """A record that LOADS and anchors (an observation 2 h before T0 satisfies the anchor
     window) but has no observed level inside [T0, now], so it shares no predicted/actual hours
     and contributes no metrics -- the silently-empty case the n_scored count must expose."""
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     rs = datetime(2026, 3, 1, tzinfo=timezone.utc)
     t0 = rs + timedelta(hours=24)
     now = t0 + timedelta(hours=24)
@@ -70,7 +70,7 @@ def _unscored_record(art, label="u") -> SR.StormRecord:
     return SR.StormRecord(label=label, captured_at=now.isoformat(), source="synthetic",
                           rain_start=rs.isoformat(), rain_hourly=[0.05] * 48, level_by_hour=truth,
                           t0=t0.isoformat(), now=now.isoformat(), control_elev=control.spill_start_ft,
-                          stop_log_count=art.stop_logs.summer_count, stop_log_unit="logs")
+                          stop_log_count=3, aux_stop_log_count=2, stop_log_unit="per_spillway")
 
 
 def test_sweep_reports_n_scored(art, reg):

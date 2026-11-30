@@ -16,42 +16,66 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .config import AlertConfig, level_display as _level_display
 from .eap import EAP_LEVELS, EAPLevel, eap_level
+from ..artifact import StopLogSetting
 from .rules import AlertDecision
 
 _BUILTIN_TEMPLATES = Path(__file__).resolve().parent / "templates"
 
-def preventative_actions(*, stop_logs: int | None, eap_active: bool, eap_likely: bool,
-                         p_crest_pct: int) -> list[tuple[str, str, str]]:
+def pull_phrase(main: int, aux: int) -> tuple[str, str]:
+    """("1 log from the main and 2 from the aux", "1 main + 2 aux logs") for logs to pull."""
+    def n(k: int) -> str:
+        return f"{k} log" + ("s" if k > 1 else "")
+    if main and aux:
+        return f"{n(main)} from the main and {aux} from the aux", f"{main} main + {aux} aux log" + ("s" if main + aux > 1 else "")
+    if main:
+        return f"{n(main)} from the main", f"{n(main)} from the main"
+    return (f"the aux log" if aux == 1 else f"{n(aux)} from the aux"), f"{n(aux)} from the aux"
+
+
+def preventative_actions(*, stop_logs: StopLogSetting | None, eap_active: bool, eap_likely: bool,
+                         p_crest_pct: int, floor: StopLogSetting | None = None
+                         ) -> list[tuple[str, str, str]]:
     """Preventative measures scaled to the situation, ahead of the formal EAP thresholds.
 
-    A fixed list reads as boilerplate and gets skipped: pulling boards is an over-reaction
+    A fixed list reads as boilerplate and gets skipped: pulling logs is an over-reaction
     at a 0%-overtop advisory and impossible when they are already out. Each measure is
     emitted only when it is the right call, so the ones that appear are the ones that mean
-    something.  Returns ``(id, long text, short label)``; the email uses the long text and
-    the field page the short label, so the two cannot drift apart.
+    something. ``floor`` is the lowest setting of the pull sequence (``StopLogs.floor``); below
+    it is the EAP's emergency step. Returns ``(id, long text, short label)``; the email uses the
+    long text and the field page the short label, so the two cannot drift apart.
     """
     acts: list[tuple[str, str, str]] = []
 
-    # Boards only come out when a real rise is coming -- and only if any are still in.
+    if stop_logs is not None and stop_logs.main_blocked:
+        acts.append(("clear_main",
+                     "The main spillway is marked blocked: clear the debris under the bridge so it"
+                     " can carry its share (the forecast assumes only the aux spills).",
+                     "Clear the main spillway"))
+
+    # Logs only come out when a real rise is coming -- and only if any are still in.
     if eap_active or eap_likely or p_crest_pct >= 10:
-        if stop_logs is None:
+        main = aux = 0
+        if stop_logs is not None and floor is not None:
+            main = max(0, stop_logs.main - floor.main)
+            aux = max(0, stop_logs.aux - floor.aux)
+        if stop_logs is None or floor is None:
             acts.append(("pull_logs",
                          "Pull stop logs from both spillways to increase outflow capacity"
                          " and draw the lake down ahead of peak inflow.",
                          "Pull stop logs"))
-        elif stop_logs > 0:
-            s = "s" if stop_logs > 1 else ""
+        elif main or aux:
+            long, short = pull_phrase(main, aux)
             acts.append(("pull_logs",
-                         f"Pull the {stop_logs} stop log{s} (down to 0: the aux log out, the main"
-                         " spillway's base boards left in) to increase outflow capacity and draw"
-                         " the lake down ahead of peak inflow.",
-                         f"Pull {stop_logs} stop log{s}"))
+                         f"Pull {long} (down to {floor.label()}: the main's two 3.5-in logs stay"
+                         " on its mortared board) to increase outflow capacity and draw the lake"
+                         " down ahead of peak inflow.",
+                         f"Pull {short}"))
         else:
             acts.append(("logs_out",
-                         "Stop logs are down to 0. Only the main spillway's two removable base"
-                         " boards are left (the bottom one is mortared): an emergency step, per"
-                         " the EAP at 3.90 ft.",
-                         "Stop logs at 0"))
+                         f"Stop logs are down to {stop_logs._replace(main_blocked=False).label()}."
+                         " Only the main's two 3.5-in logs above its mortared base board are"
+                         " left: an emergency step, per the EAP at 3.90 ft.",
+                         f"Logs at {stop_logs._replace(main_blocked=False).label()}"))
 
     acts.append(("inspect", "Inspect both spillways and clear debris.",
                  "Inspect spillways · clear debris"))
@@ -432,7 +456,8 @@ def build_context(decision: AlertDecision, config: AlertConfig, kind: str,
         "eap_likely": eap_likely,
         "eap_possible": eap_possible,
         "preventative_actions": _preventative_actions(
-            stop_logs=decision.stop_log_count, eap_active=bool(eap_active),
+            stop_logs=decision.stop_logs, floor=decision.stop_logs_floor,
+            eap_active=bool(eap_active),
             eap_likely=bool(eap_likely), p_crest_pct=p_crest_pct),
         "show_preventative": show_preventative,
         "p_early_warning_pct": round(decision.probabilities.get("early_warning", 0.0) * 100),

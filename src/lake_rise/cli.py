@@ -3,7 +3,7 @@ forecast -> validate, plus a simulate command for synthetic what-ifs."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import typer
@@ -11,7 +11,8 @@ import typer
 from . import model, sim
 from .artifact import DEFAULT_ARTIFACT, load_artifact
 from .fsutil import atomic_write_text
-from .geometry import control_elev_for_stop_logs
+from .artifact import StopLogSetting
+from .geometry import control_elev_for_stop_logs, default_stop_logs
 from .predict import predict
 from .sources.fixture import FixtureSource
 from .validate import run_anchors
@@ -49,7 +50,7 @@ def hindcast(
     """Replay a snapshot's trailing rainfall to spin up state to 'now'."""
     art = _art(artifact)
     bundle = FixtureSource(art, fixture).build_bundle()
-    control = control_elev_for_stop_logs(art, bundle.stop_log_count)
+    control = control_elev_for_stop_logs(art, bundle.stop_logs)
     state = model.initial_state(art, h0=bundle.current_elevation_abs_ft, month=bundle.as_of.month)
     end, records = model.run(art, state, bundle.trailing_rainfall_in,
                              bundle.as_of, control)  # start label only; replay is what matters
@@ -92,16 +93,27 @@ def forecast(
                    f"elevations above it are extrapolated (directional, not measured-range).")
 
 
+def _cli_stop_logs(art, when: datetime, main: int | None, aux: int | None,
+                   blocked: bool) -> StopLogSetting:
+    """The date's seasonal stop logs with any per-spillway CLI overrides."""
+    base = default_stop_logs(art.stop_logs, when.month, when.day)
+    return StopLogSetting(base.main if main is None else main, base.aux if aux is None else aux,
+                          bool(blocked))
+
+
 @app.command()
 def simulate(
     storm: str = typer.Option("heavy", help="Built-in scenario: step6 | heavy | dry"),
-    stop_logs: int = typer.Option(2, help="Stop-log count 0-3 (EAP logs; summer normal 2, winter 1)."),
+    main_logs: int = typer.Option(None, help="Main spillway logs (winter 2, summer 3; else the season's)."),
+    aux_logs: int = typer.Option(None, help="Aux spillway logs (winter 1, summer 2; else the season's)."),
+    main_blocked: bool = typer.Option(False, help="The main spillway passes nothing (debris)."),
     start_elev: float = typer.Option(None, help="Starting absolute elevation (ft)."),
     artifact: str = typer.Option(None),
 ):
     """Drive the model with a synthetic storm on synthetic current conditions."""
     art = _art(artifact)
     now = datetime(2026, 1, 15) if storm in ("step6", "heavy") else datetime(2026, 7, 15)
+    stop_logs = _cli_stop_logs(art, now, main_logs, aux_logs, main_blocked)
     control = control_elev_for_stop_logs(art, stop_logs)
     h0 = start_elev if start_elev is not None else control.spill_start_ft
 
@@ -116,8 +128,8 @@ def simulate(
 
     src = sim.SimulatedSource.single_storm(now, h0, stop_logs, series, initial_sm_in=sm0)
     result = predict(src.build_bundle(), art)
-    typer.echo(f"Simulated '{storm}'  start={h0:.3f} ft  stop_logs={stop_logs} "
-               f"(control {control:.3f} ft)")
+    typer.echo(f"Simulated '{storm}'  start={h0:.3f} ft  stop logs {stop_logs.label()} "
+               f"(spill starts {control.spill_start_ft:.3f} ft)")
     typer.echo(f"  freeboard to crest: {result.freeboard_ft:.3f} ft")
     for s in result.scenarios[:1]:  # all three identical for a single-storm sim
         htc = f"{s.hours_to_crest:.1f} h" if s.hours_to_crest is not None else "—"
@@ -148,7 +160,7 @@ def pull(
     typer.echo(f"Pulled live HA snapshot -> {out}  "
                f"(reading {snap.lake_depth_reading_ft} ft, "
                f"{len(snap.forecast_point_in)} h forecast, "
-               f"stop_logs {snap.stop_log_count})")
+               f"stop logs {snap.stop_logs.label()})")
 
 
 @app.command()
@@ -238,7 +250,9 @@ def alert_preview(
     historical: str = typer.Option(None, help="Historical storm id, e.g. h0 (see `historical`)."),
     rate: float = typer.Option(None, help="Constant rain rate in/hr (use with --duration)."),
     duration: int = typer.Option(None, help="Hours of rain for --rate."),
-    stop_logs: int = typer.Option(3, min=0, max=3),
+    main_logs: int = typer.Option(None, min=0, help="Main spillway logs (else the month's default)."),
+    aux_logs: int = typer.Option(None, min=0, help="Aux spillway logs (else the month's default)."),
+    main_blocked: bool = typer.Option(False, help="The main spillway passes nothing (debris)."),
     month: int = typer.Option(1, min=1, max=12, help="Season (drives PET + band spread)."),
     start_offset_h: int = typer.Option(0, help="Dry-lead hours before the storm starts."),
     horizon_h: int = typer.Option(72),
@@ -256,7 +270,8 @@ def alert_preview(
     art = _art(artifact)
     config = alert_config_from_env()
     pv = preview_storm(
-        art, config, current_elevation_abs_ft=current_elev, stop_log_count=stop_logs,
+        art, config, current_elevation_abs_ft=current_elev,
+        stop_logs=_cli_stop_logs(art, datetime(2026, month, 15), main_logs, aux_logs, main_blocked),
         month=month, preset=preset, historical_id=historical, rate_in_per_hr=rate,
         duration_h=duration, start_offset_h=start_offset_h, horizon_h=horizon_h, force_tier=tier)
     d = pv.decision
@@ -510,7 +525,10 @@ def capture_storm(
     t0: str = typer.Option(None, "--t0", help="Archive mode: window start, ISO-8601 (tz-aware)."),
     end: str = typer.Option(None, "--end", help="Archive mode: window end, ISO-8601 (tz-aware)."),
     notes: str = typer.Option("", "--notes", help="Free-text context for the record."),
-    stop_logs: int = typer.Option(None, "--stop-logs", help="Stop-log count override (else seasonal)."),
+    main_logs: int = typer.Option(None, "--main-logs", help="Main spillway logs override."),
+    aux_logs: int = typer.Option(None, "--aux-logs", help="Aux spillway logs override."),
+    main_blocked: bool = typer.Option(None, "--main-blocked/--main-open",
+                                      help="Override the main-blocked switch."),
     artifact: str = typer.Option(None, help="Path to model artifact JSON."),
 ):
     """Freeze a real storm window into a StormRecord for offline backtesting.
@@ -537,8 +555,10 @@ def capture_storm(
         cap_days = antecedent.groundwater_half_life_days(art) * antecedent.DEFAULT_CAP_HALF_LIVES
         lookback = _td(days=cap_days + 2, hours=SR.ARCHIVE_CAPTURE_TRAILING_HOURS)
         rec_window = archive.load_window(t0_dt - lookback, end_dt + _td(days=1))
+        override = (None if main_logs is None and aux_logs is None and main_blocked is None
+                    else _cli_stop_logs(art, t0_dt, main_logs, aux_logs, bool(main_blocked)))
         record = SR.from_archive(art, rec_window, t0_dt, end_dt, label, notes=notes,
-                                 stop_log_count=stop_logs)
+                                 stop_logs=override)
         SR.save(record, out)
         typer.echo(f"Captured '{label}' from the archive ({record.t0} .. {record.now}, "
                    f"{len(record.level_by_hour)} gauge h, spin-up "
@@ -551,8 +571,10 @@ def capture_storm(
     if ha is None:
         typer.echo("Set HA_URL and HA_TOKEN to capture a live storm window.")
         raise typer.Exit(code=1)
+    override = (None if main_logs is None and aux_logs is None and main_blocked is None
+                else _cli_stop_logs(art, _dt.now(timezone.utc), main_logs, aux_logs, bool(main_blocked)))
     record = LiveHASource(art, ha).capture_storm(hours_back=hours, label=label, notes=notes,
-                                                 stop_log_count=stop_logs)
+                                                 stop_logs=override)
     SR.save(record, out)
     fresh = "" if record.data_fresh else "  WARNING: data not fresh over this window"
     typer.echo(f"Captured '{label}' ({hours} h, {len(record.rain_hourly)} rain h, "
@@ -635,12 +657,10 @@ def replay_levels(peaks: list[float], current_elev: float, thresholds: dict[str,
 def replay_lake(art, elev_ft: float | None, as_of: datetime) -> tuple[float, bool]:
     """The replay's lake (absolute ft) and whether it is assumed: with no reading that hour, the
     spill crest for the date's default stop logs, a typical wet-season level."""
-    from .geometry import control_elev_for_stop_logs, default_stop_log_count
-
     if elev_ft is not None:
         return elev_ft, False
-    count = default_stop_log_count(art.stop_logs, as_of.month, as_of.day)
-    return control_elev_for_stop_logs(art, count).spill_start_ft, True
+    return control_elev_for_stop_logs(
+        art, default_stop_logs(art.stop_logs, as_of.month, as_of.day)).spill_start_ft, True
 
 
 @app.command()
@@ -657,7 +677,6 @@ def alerts_replay(
     from .alerting.config import _DEFAULT_LEVELS, _parse_levels
     from .bundle import InputBundle
     from .calibration import archive
-    from .geometry import default_stop_log_count
     from .scenarios import ensemble_members
 
     try:
@@ -686,7 +705,7 @@ def alerts_replay(
             continue
         bundle = InputBundle(
             as_of=as_of, current_elevation_abs_ft=lake,
-            stop_log_count=default_stop_log_count(art.stop_logs, as_of.month, as_of.day),
+            stop_logs=default_stop_logs(art.stop_logs, as_of.month, as_of.day),
             ensemble_members=members, ensemble_cycle=cycle, spinup_state=spinup)
         result = predict(bundle, art)
         thresholds = {tp.label: tp.threshold_abs_ft for tp in result.threshold_probabilities}

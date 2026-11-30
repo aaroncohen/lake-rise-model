@@ -36,11 +36,14 @@ gauge-derived analysis with provenance.
   uncorrected rain. The correction is provisional: check the gauge against the county gauges
   (Brightwater first) after storms. Run `correct-archive-rain` with the service stopped. If the gains are
   changed on the gateway, the correction needs a new cutover, not an edit of the old one.
-- **Stop-log crests come from the 2026-11-25 laser survey, per spillway** (`stop_logs`, in stick
-  ft): counted the EAP's way, 1 log = main 0.98 / aux 0.99; winter normal 1, summer normal 2;
-  ~5 in per log; 0 logs = the aux log out with the main's base boards in. The two legs differ
-  below 1 log. The survey changes the model only: the EAP's levels and pool numbers (0.65 / 0.97 /
-  1.30) stay as written. Step 6 runs on the design study's rated crests (`Artifact.rated_control`).
+- **Stop logs are counted per spillway** (`stop_logs`, `StopLogSetting(main, aux, main_blocked)`,
+  2026-11-29): main = removable logs above its mortared base board (winter 2, summer 3), aux = its
+  logs (winter 1, summer 2). Crests come from the 2026-11-25 laser survey (main 0.98 / aux 0.99 at
+  winter normal, stick ft). The old single "EAP log" count survives only to read history
+  (`legacy_eap_counts`, `board_counts_before`, `main_counts_from`), and every old count gives the
+  crest it gave before (test-pinned). The `main_blocked` switch (debris under the bridge) gives the
+  main no flow. The EAP's levels and pool numbers (0.65 / 0.97 / 1.30) stay as written. Step 6
+  runs on the design study's rated crests (`Artifact.rated_control`).
 - **Open-water evaporation carries the dry-season lake loss** (`lake_evaporation_in_per_day`,
   derived from on-site data), and stop-log seam leakage is 0. The summer dry-equilibrium anchor
   is held by evaporation, not leakage — change one and re-check the other.

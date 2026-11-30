@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .artifact import Artifact, Geometry, SpillwayControl, StopLogs
+from .artifact import Artifact, Geometry, SpillwayControl, StopLogs, StopLogSetting
 
 
 def surface_area_acres(geom: Geometry, h_abs_ft: float) -> float:
@@ -48,9 +48,9 @@ def in_valid_range(geom: Geometry, h_abs_ft: float) -> bool:
     return lo <= h_abs_ft <= hi
 
 
-def control_elev_for_stop_logs(art: Artifact, count: int) -> SpillwayControl:
-    """Both spillway legs' stop-log crests (ft, absolute) for a stop-log count (0 to max)."""
-    return art.spillway_control(count)
+def control_elev_for_stop_logs(art: Artifact, setting: StopLogSetting) -> SpillwayControl:
+    """Both spillway legs' stop-log crests (ft, absolute) for a stop-log setting."""
+    return art.spillway_control(setting)
 
 
 def stop_logs_installed(stop_logs: StopLogs, month: int, day: int) -> bool:
@@ -62,17 +62,20 @@ def stop_logs_installed(stop_logs: StopLogs, month: int, day: int) -> bool:
     return (start_m, start_d) <= md <= (end_m, end_d)
 
 
-def default_stop_log_count(stop_logs: StopLogs, month: int, day: int) -> int:
-    """Date-driven default per the EAP action table: summer normal stop logs in season
-    (``summer_count``, 2 logs), winter normal off season (``winter_count``, 1 log, the EAP's
-    0.97 ft winter pool). Pulling the aux log (0 logs, the EAP's 0.65 ft row) is a reactive,
-    lake-height-driven action, not the default."""
-    return stop_logs.summer_count if stop_logs_installed(stop_logs, month, day) else stop_logs.winter_count
+def default_stop_logs(stop_logs: StopLogs, month: int, day: int) -> StopLogSetting:
+    """Date-driven default per the EAP action table: each spillway's summer normal in season
+    (main 3 / aux 2), winter normal off season (main 2 / aux 1, the EAP's 0.97 ft winter pool).
+    Pulling logs is a reactive, lake-height-driven action, not the default; the main is assumed
+    open (the blocked switch is an operator reading)."""
+    return stop_logs.seasonal_default(stop_logs_installed(stop_logs, month, day))
 
 
-def recorded_stop_log_count(art: Artifact, count: int | None, at: datetime) -> int:
-    """The stop-log count in logs for a count recorded at ``at`` (helper history, archive hour,
-    storm record): boards recorded before the switch to logs convert, and a missing count is the
-    seasonal default for that date."""
-    n = art.stop_logs.logs_from_record(count, at)
-    return n if n is not None else default_stop_log_count(art.stop_logs, at.month, at.day)
+def recorded_stop_logs(art: Artifact, main: int | None, at: datetime, aux: int | None = None,
+                       main_blocked: bool | None = None) -> StopLogSetting:
+    """The setting for counts recorded at ``at`` (helper history, archive hour, storm record),
+    read for their era (``StopLogs.setting_from_record``); a missing main count is the seasonal
+    default for that date (with the recorded blocked switch)."""
+    s = art.stop_logs.setting_from_record(main, aux, main_blocked, at)
+    if s is not None:
+        return s
+    return default_stop_logs(art.stop_logs, at.month, at.day)._replace(main_blocked=bool(main_blocked))

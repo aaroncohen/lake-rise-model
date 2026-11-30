@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 from lake_rise.alerting.rules import evaluate
+from lake_rise.artifact import StopLogSetting
 
 
 def test_ladder_picks_highest_satisfied_level(art, make_prediction, make_bundle, make_alert_config):
@@ -70,7 +71,7 @@ def test_live_confidence_tracks_risk_relevant_lead(art, make_prediction, make_al
         series[hour_idx] = 0.5
         scn = [ScenarioRain(name=n, hourly_in=series) for n in ("low", "median", "high")]
         return InputBundle(as_of=datetime(2026, 1, 15, tzinfo=timezone.utc),
-                           current_elevation_abs_ft=339.0, stop_log_count=3,
+                           current_elevation_abs_ft=339.0, stop_logs=StopLogSetting(4, 3),
                            forecast_scenarios=scn)
 
     near = evaluate(res, bundle_peaking_at(1), art, cfg).confidence_pct    # ~day 1

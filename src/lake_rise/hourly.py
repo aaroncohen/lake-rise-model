@@ -175,3 +175,18 @@ def held_value_hourly(states: list[tuple[datetime, float | None]], start: dateti
             i += 1
         out.append(cur)
     return out
+
+
+def bool_rows(rows: list) -> list:
+    """An input_boolean's history (``on``/``off``) as numeric states (1/0), so the numeric
+    parsers and ``_latest_change`` read it; anything else (``unavailable``) is left as is."""
+    out = []
+    for r in rows:
+        if isinstance(r, dict):
+            s = str(r.get("state", "")).lower()
+            out.append({**r, "state": "1" if s == "on" else "0" if s == "off" else r.get("state")})
+        else:                       # (time, state) pairs from the minute history
+            t, s = r
+            s2 = str(s).lower()
+            out.append((t, "1" if s2 == "on" else "0" if s2 == "off" else s))
+    return out

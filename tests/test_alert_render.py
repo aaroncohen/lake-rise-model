@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from lake_rise.alerting.render import render, to_pacific
 from lake_rise.alerting.rules import AlertDecision, TriggeredThreshold
+from lake_rise.artifact import StopLogSetting
 
 
 def _decision(start, *, rank=4, name="DANGER", p_crest=0.35):
@@ -309,7 +310,7 @@ def test_high_end_only_eap_levels_are_a_heads_up_not_a_job_list(make_alert_confi
         assert "monitor daily" in body
 
 
-def test_preventative_measures_scale_to_the_situation(make_alert_config):
+def test_preventative_measures_scale_to_the_situation(make_alert_config, art):
     """A fixed list reads as boilerplate and gets skipped. Pulling boards is an
     over-reaction at a 0%-overtop advisory and impossible when they are already out.
     Monitoring cadence is deliberately not a specific EAP-unsourced number -- just a
@@ -328,19 +329,25 @@ def test_preventative_measures_scale_to_the_situation(make_alert_config):
     quiet = replace(_decision(start, p_crest=0.0), current_elevation=339.5,
                     peak_elevation=340.2, peak_elevation_high=340.6, freeboard_ft=2.7,
                     probabilities={"early_warning": 0.35, "dam_crest": 0.0},
-                    stop_log_count=2)
+                    stop_logs=StopLogSetting(3, 2), stop_logs_floor=art.stop_logs.floor())
     assert "PREVENTATIVE MEASURES" not in render(quiet, cfg, kind="LEVEL",
                                                  level_name="ADVISORY").text_body
 
-    # Real rise coming, boards still in -> pull them, by count.
+    # Real rise coming, logs still in -> pull them, by spillway.
     rising = replace(quiet, peak_elevation=341.8, peak_elevation_high=342.1,
                      probabilities={"early_warning": 0.9, "dam_crest": 0.35})
-    assert "Pull the 2 stop logs" in measures(rising)
+    assert "Pull 1 log from the main and 2 from the aux (down to main 2 · aux 0" in measures(rising)
     assert "Increase monitoring frequency." in measures(rising)
 
-    # Same situation at 0 logs -> say only the emergency base boards are left, not "pull".
-    bare = replace(rising, stop_log_count=0)
-    assert "down to 0" in measures(bare) and "Pull the" not in measures(bare)
+    # Same situation at the pull sequence's floor -> say only the emergency step is left.
+    bare = replace(rising, stop_logs=StopLogSetting(2, 0))
+    assert "Stop logs are down to main 2 · aux 0." in measures(bare) and "Pull " not in measures(bare)
+
+    # A blocked main -> clearing it comes first.
+    blocked = replace(rising, stop_logs=StopLogSetting(3, 2, main_blocked=True))
+    m = measures(blocked)
+    assert "The main spillway is marked blocked" in m
+    assert m.index("The main spillway is marked blocked") < m.index("Pull 1 log from the main")
 
 
 def test_zero_risk_test_notice_omits_preventative_measures(make_alert_config):
@@ -371,16 +378,44 @@ def test_every_eap_action_has_a_short_label():
         assert len(level.short_actions) == len(level.actions)
 
 
-def test_preventative_short_labels_follow_the_same_conditions():
+def test_preventative_short_labels_follow_the_same_conditions(art):
     from lake_rise.alerting.render import preventative_actions
-    kw = dict(eap_active=False, eap_likely=False)
-    pull = preventative_actions(stop_logs=2, p_crest_pct=10, **kw)
+    kw = dict(eap_active=False, eap_likely=False, floor=art.stop_logs.floor())
+    pull = preventative_actions(stop_logs=StopLogSetting(3, 2), p_crest_pct=10, **kw)
     assert [(i, s) for i, _, s in pull] == [
-        ("pull_logs", "Pull 2 stop logs"), ("inspect", "Inspect spillways · clear debris"),
+        ("pull_logs", "Pull 1 main + 2 aux logs"), ("inspect", "Inspect spillways · clear debris"),
         ("monitor", "Monitor more often")]
-    out = preventative_actions(stop_logs=0, p_crest_pct=10, **kw)
-    assert out[0][::2] == ("logs_out", "Stop logs at 0")
+    out = preventative_actions(stop_logs=StopLogSetting(2, 0), p_crest_pct=10, **kw)
+    assert out[0][::2] == ("logs_out", "Logs at main 2 · aux 0")
     assert preventative_actions(stop_logs=None, p_crest_pct=10, **kw)[0][2] == "Pull stop logs"
-    assert preventative_actions(stop_logs=1, p_crest_pct=10, **kw)[0][2] == "Pull 1 stop log"
-    quiet = preventative_actions(stop_logs=2, p_crest_pct=9, **kw)
+    assert preventative_actions(stop_logs=StopLogSetting(3, 2), p_crest_pct=10, eap_active=False,
+                                eap_likely=False)[0][2] == "Pull stop logs"     # no floor given
+    quiet = preventative_actions(stop_logs=StopLogSetting(3, 2), p_crest_pct=9, **kw)
     assert [i for i, _, _ in quiet] == ["inspect", "monitor"]
+
+
+def test_preventative_pull_texts_name_each_spillway(art):
+    from lake_rise.alerting.render import preventative_actions
+    kw = dict(eap_active=True, eap_likely=False, p_crest_pct=0, floor=art.stop_logs.floor())
+
+    def pull(setting):
+        return next(a for a in preventative_actions(stop_logs=setting, **kw) if a[0] == "pull_logs")
+
+    _, long, short = pull(StopLogSetting(3, 2))
+    assert long.startswith("Pull 1 log from the main and 2 from the aux (down to main 2 · aux 0:")
+    assert short == "Pull 1 main + 2 aux logs"
+    _, long, short = pull(StopLogSetting(2, 1))
+    assert long.startswith("Pull the aux log (down to main 2 · aux 0:")
+    assert short == "Pull 1 log from the aux"
+    _, long, short = pull(StopLogSetting(3, 0))
+    assert long.startswith("Pull 1 log from the main (down to") and short == "Pull 1 log from the main"
+    at_floor = preventative_actions(stop_logs=StopLogSetting(2, 0), **kw)
+    assert [i for i, _, _ in at_floor][0] == "logs_out" and "pull_logs" not in [i for i, _, _ in at_floor]
+    # A blocked main puts clearing it first, still with the pull; the label drops "blocked".
+    blocked = preventative_actions(stop_logs=StopLogSetting(2, 0, main_blocked=True), **kw)
+    assert [(i, s) for i, _, s in blocked][:2] == [("clear_main", "Clear the main spillway"),
+                                                   ("logs_out", "Logs at main 2 · aux 0")]
+    # Even on a quiet day a blocked main is worth clearing.
+    quiet = preventative_actions(stop_logs=StopLogSetting(3, 2, True), eap_active=False,
+                                 eap_likely=False, p_crest_pct=0, floor=art.stop_logs.floor())
+    assert [i for i, _, _ in quiet] == ["clear_main", "inspect", "monitor"]

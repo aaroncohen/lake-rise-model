@@ -8,6 +8,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from .artifact import StopLogSetting
+
 
 class ScenarioRain(BaseModel):
     """One rainfall scenario over the forecast horizon (hourly inches)."""
@@ -38,8 +40,9 @@ class InputBundle(BaseModel):
     """Everything the predictor needs, in model units (absolute ft, inches, hourly)."""
     as_of: datetime
     current_elevation_abs_ft: float
-    stop_log_count: int = Field(ge=0, le=3)
-    stop_log_count_is_default: bool = False   # seasonal default, not a measured/helper value
+    # Main / aux stop-log counts and the operator's main-blocked switch.
+    stop_logs: StopLogSetting
+    stop_logs_is_default: bool = False   # seasonal default, not the helpers' values
 
     # Trailing observed hourly rainfall (oldest -> newest), ending at ``as_of``.
     trailing_rainfall_in: list[float] = Field(default_factory=list)

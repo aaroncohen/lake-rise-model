@@ -13,6 +13,7 @@ from lake_rise.alerting.preview import (
     summarize_config,
     write_rendered,
 )
+from lake_rise.artifact import StopLogSetting
 
 
 def test_summarize_config_table_and_warnings(art, make_alert_config):
@@ -61,7 +62,7 @@ def test_preview_storm_fires_and_is_side_effect_free(art, make_alert_config, tmp
     state = tmp_path / "state.json"
     cfg = make_alert_config(state_path=state)
     pv = preview_storm(
-        art, cfg, current_elevation_abs_ft=342.0, stop_log_count=3, month=1,
+        art, cfg, current_elevation_abs_ft=342.0, stop_logs=StopLogSetting(4, 3), month=1,
         preset="atmospheric_river")
     assert pv.decision.active_rank >= 1 and pv.fired is not None
     assert pv.fired.label == pv.decision.active_level_name
@@ -73,7 +74,7 @@ def test_preview_storm_fires_and_is_side_effect_free(art, make_alert_config, tmp
 def test_preview_storm_force_tier_overrides_firing(art, make_alert_config):
     cfg = make_alert_config()
     pv = preview_storm(
-        art, cfg, current_elevation_abs_ft=339.7, stop_log_count=3, month=7,
+        art, cfg, current_elevation_abs_ft=339.7, stop_logs=StopLogSetting(4, 3), month=7,
         preset="light_rain", force_tier="EVACUATE")
     assert pv.fired is not None and pv.fired.label == "EVACUATE"
 

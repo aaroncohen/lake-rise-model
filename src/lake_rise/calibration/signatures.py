@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from .. import model, validate
 from ..artifact import Artifact, SpillwayControl
-from ..geometry import control_elev_for_stop_logs, default_stop_log_count
+from ..geometry import control_elev_for_stop_logs, default_stop_logs
 from ..registry import Registry
 from ..spillway import spillway_outflow_cfs
 from .archive import ContinuousRecord
@@ -72,8 +72,7 @@ def _linreg(xs: list[float], ys: list[float]) -> tuple[float, float]:
 
 
 def _control_elev(art: Artifact, t: datetime) -> SpillwayControl:
-    count = default_stop_log_count(art.stop_logs, t.month, t.day)
-    return control_elev_for_stop_logs(art, count)
+    return control_elev_for_stop_logs(art, default_stop_logs(art.stop_logs, t.month, t.day))
 
 
 def _stage_to_Q(art: Artifact, t: datetime, elev: float) -> float:

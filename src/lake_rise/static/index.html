@@ -79,8 +79,9 @@
       <datalist id="elevs"></datalist>
       <div class="hint">Reading on the WQ pole / staff gauge.</div>
 
-      <label>Stop-logs</label>
-      <select id="logs"><option>0</option><option>1</option><option selected>2</option><option>3</option></select>
+      <label>Stop logs: main / aux</label>
+      <div style="display:flex;gap:8px"><select id="mainLogs" aria-label="Main spillway logs"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select><select id="auxLogs" aria-label="Aux spillway logs"><option>0</option><option>1</option><option selected>2</option><option>3</option></select></div>
+      <div class="chk"><input id="mainBlocked" type="checkbox" /><label style="margin:0;text-transform:none">Main spillway blocked (debris)</label></div>
 
       <label>Soil moisture (")</label>
       <input id="sm" type="number" step="0.1" min="0" max="4.5" placeholder="seasonal" />
@@ -125,9 +126,10 @@
     </div>
 
     <div id="liveControls" style="display:none">
-      <label>Stop-logs in spillway</label>
-      <select id="liveLogs"><option value="">As set in HA</option><option>0</option><option>1</option><option>2</option><option>3</option></select>
-      <div class="hint">Defaults to the count set in Home Assistant (the seasonal count if unset). Lower it to test whether pulling logs would avoid overtopping.</div>
+      <label>Stop logs: main / aux</label>
+      <div style="display:flex;gap:8px"><select id="liveMain" aria-label="Main spillway logs"><option value="">main: as in HA</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select><select id="liveAux" aria-label="Aux spillway logs"><option value="">aux: as in HA</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+      <select id="liveBlocked" aria-label="Main spillway blocked"><option value="">Main blocked: as in HA</option><option value="false">Main open</option><option value="true">Main blocked</option></select>
+      <div class="hint">Defaults to the counts set in Home Assistant (the seasonal counts if unset). Lower them to test whether pulling logs would avoid overtopping.</div>
     </div>
 
     <div id="backtestControls" style="display:none">
@@ -136,11 +138,10 @@
       <div class="hint" style="display:flex;justify-content:space-between;margin-top:2px"><span>← further back</span><span>1 h ago →</span></div>
       <div class="hint" id="hbStart"></div>
 
-      <label>Stop-logs in spillway</label>
-      <select id="btLogs">
-        <option>0</option><option>1</option><option>2</option><option>3</option>
-      </select>
-      <div class="hint">Defaults to the seasonal count (2 logs Mar 15 – Sep 15, else 1). Sets both spillways' crests.</div>
+      <label>Stop logs: main / aux</label>
+      <div style="display:flex;gap:8px"><select id="btMain" aria-label="Main spillway logs"><option value="">main: as in HA</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select><select id="btAux" aria-label="Aux spillway logs"><option value="">aux: as in HA</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+      <select id="btBlocked" aria-label="Main spillway blocked"><option value="">Main blocked: as in HA</option><option value="false">Main open</option><option value="true">Main blocked</option></select>
+      <div class="hint">Defaults to the counts set in Home Assistant now (the seasonal counts if unset).</div>
 
       <div class="hint" style="margin-top:8px">Drives the model forward from that point with <b>real observed rain</b> and compares to the actual gauge. Tests the model, not the weather forecast.</div>
       <div class="chk"><input id="btBand" type="checkbox" onchange="if(lastBacktest) renderBacktest(lastBacktest)" /><label style="margin:0;text-transform:none">Show model high / low band</label></div>
@@ -262,7 +263,7 @@ function setMode(m) {
 
   // Entering any mode immediately refreshes its view.
   if (isBack) { updateHoursBack(); resetBacktestLogs(); }
-  if (isLive && CFG) document.getElementById('liveLogs').value = '';   // the operator's HA helper
+  if (isLive && CFG) ['liveMain', 'liveAux', 'liveBlocked'].forEach(id => { document.getElementById(id).value = ''; });   // the operator's HA helpers
   if (CFG) {
     if (isManual) runManual();
     else if (isLive) runLive();
@@ -272,23 +273,33 @@ function setMode(m) {
 
 function seasonalDefaultLogs(date) {
   const s = CFG && CFG.stop_log_season_installed;
-  if (!s) return 2;
+  if (!s) return { main: 2, aux: 1 };
   const md = (date.getMonth() + 1) * 100 + date.getDate();
   const [sm, sd] = s.start.split('-').map(Number), [em, ed] = s.end.split('-').map(Number);
-  // EAP: summer normal 2 logs, winter normal 1 log (WQ 0.97'); counts from /config.
-  return (md >= sm * 100 + sd && md <= em * 100 + ed) ? CFG.stop_log_summer_count : CFG.stop_log_winter_count;
+  // Summer normal main 3 / aux 2, winter normal main 2 / aux 1 (WQ 0.97'); from /config.
+  return (md >= sm * 100 + sd && md <= em * 100 + ed) ? CFG.stop_logs_summer : CFG.stop_logs_winter;
 }
+// Where water first passes the stop logs (abs ft) for a setting: the lower open crest.
+function spillStart(s) {
+  const aux = CFG.aux_crest_elev_ft[String(s.aux)], main = CFG.main_crest_elev_ft[String(s.main)];
+  return s.main_blocked ? aux : Math.min(main, aux);
+}
+const logsLabel = s => `main ${s.main} · aux ${s.aux}${s.main_blocked ? ' · main blocked' : ''}`;
 function onMonthChange() {
-  // Manual stop-logs follow the season (2 in Mar 15 – Sep 15, else 1); use mid-month
-  // to resolve the Mar/Sep boundary. The user can still override afterward.
+  // Manual stop logs follow the season; use mid-month to resolve the Mar/Sep boundary.
+  // The user can still override afterward.
   if (!CFG) return;
   const m = parseInt(document.getElementById('month').value) || 1;
-  document.getElementById('logs').value = seasonalDefaultLogs(new Date(2026, m - 1, 15));
+  const s = seasonalDefaultLogs(new Date(2026, m - 1, 15));
+  document.getElementById('mainLogs').value = s.main;
+  document.getElementById('auxLogs').value = s.aux;
 }
 function resetBacktestLogs() {
-  const n = parseInt(document.getElementById('hoursBack').value) || 48;
-  document.getElementById('btLogs').value = seasonalDefaultLogs(new Date(Date.now() - n * 3600 * 1000));
+  // The backtest uses Home Assistant's counts unless overridden.
+  ['btMain', 'btAux', 'btBlocked'].forEach(id => { document.getElementById(id).value = ''; });
 }
+const optInt = id => { const v = document.getElementById(id).value; return v === '' ? null : parseInt(v); };
+const optBool = id => { const v = document.getElementById(id).value; return v === '' ? null : v === 'true'; };
 
 function initMonths() {
   const sel = document.getElementById('month');
@@ -302,8 +313,8 @@ async function initConfig() {
   const off = CFG.sensor_to_absolute_offset_ft;
   const dl = document.getElementById('elevs');
   const picks = [
-    [CFG.control_elev_ft[String(CFG.stop_log_winter_count)], `Winter pool (${CFG.stop_log_winter_count} log)`],
-    [CFG.control_elev_ft[String(CFG.stop_log_summer_count)], `Summer pool (${CFG.stop_log_summer_count} logs)`],
+    [spillStart(CFG.stop_logs_winter), `Winter pool (${logsLabel(CFG.stop_logs_winter)})`],
+    [spillStart(CFG.stop_logs_summer), `Summer pool (${logsLabel(CFG.stop_logs_summer)})`],
     [CFG.thresholds_abs_ft.early_warning, 'Early warning'],
     [CFG.thresholds_abs_ft.dam_crest, 'Dam crest (initial overtop)'],
   ];
@@ -312,7 +323,7 @@ async function initConfig() {
   picks.forEach(([abs, label]) => {
     const o = new Option(label, (abs - off).toFixed(2)); dl.appendChild(o);
   });
-  document.getElementById('elev').value = (CFG.control_elev_ft[String(CFG.stop_log_summer_count)] - off).toFixed(2);
+  document.getElementById('elev').value = (spillStart(CFG.stop_logs_summer) - off).toFixed(2);
   updateSmHint();
 }
 function toStick(abs) { return abs - CFG.sensor_to_absolute_offset_ft; }
@@ -422,7 +433,9 @@ async function runManual() {
     storm = { preset: sel, start_offset_h: offset, horizon_h: horizon };
   const body = {
     current_elevation_abs_ft: num('elev') + CFG.sensor_to_absolute_offset_ft,  // stick -> absolute
-    stop_log_count: parseInt(document.getElementById('logs').value),
+    main_logs: parseInt(document.getElementById('mainLogs').value),
+    aux_logs: parseInt(document.getElementById('auxLogs').value),
+    main_blocked: document.getElementById('mainBlocked').checked,
     initial_sm_in: num('sm'),
     initial_s_if_in: num('sif') ?? 0,
     month: parseInt(document.getElementById('month').value),
@@ -452,9 +465,8 @@ async function runLive() {
       storm = { preset: sel };
   }
 
-  const liveLogs = document.getElementById('liveLogs').value;
   const body = { storm, start_offset_h: offset, horizon_h: horizon,
-                 stop_log_count: liveLogs === '' ? null : parseInt(liveLogs) };
+                 main_logs: optInt('liveMain'), aux_logs: optInt('liveAux'), main_blocked: optBool('liveBlocked') };
 
   try {
     const r = await fetch('live/predict', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -525,9 +537,9 @@ function updateHoursBack() {
 
 async function runBacktest() {
   const n = parseInt(document.getElementById('hoursBack').value) || 48;
-  const logs = parseInt(document.getElementById('btLogs').value);
+  const body = { hours_back: n, main_logs: optInt('btMain'), aux_logs: optInt('btAux'), main_blocked: optBool('btBlocked') };
   try {
-    const r = await fetch('backtest', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ hours_back: n, stop_log_count: logs }) });
+    const r = await fetch('backtest', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
     if (r.status === 503) { document.getElementById('err').textContent = 'No live Home Assistant connection — set HA_URL and HA_TOKEN on the server.'; return; }
     if (!r.ok) { let d; try { d = (await r.json()).detail; } catch (e) { d = await r.text(); } document.getElementById('err').textContent = 'Backtest failed: ' + d; return; }
     document.getElementById('err').textContent = '';
@@ -543,7 +555,7 @@ function renderBacktest(res) {
   const actual = (res.actual_smoothed || res.actual).map(p => toStick(p.elevation));
   const predicted = res.predicted.map(p => toStick(p.elevation));
   const rain = res.rainfall_in || [];
-  const control = toStick(CFG.control_elev_ft[res.stop_log_count]);
+  const control = toStick(spillStart(res.stop_logs));
   const ew = toStick(CFG.thresholds_abs_ft.early_warning);
   const crest = toStick(CFG.thresholds_abs_ft.dam_crest);
   const flat = (y, color) => ({ data: labels.map(() => y), borderColor: color, borderDash:[6,5], borderWidth:1, pointRadius:0, _flat:true });
@@ -593,7 +605,7 @@ function renderBacktest(res) {
   tim.textContent = m.peak_timing_err_h == null ? '—' : m.peak_timing_err_h.toFixed(1) + ' h';
   tim.className = 'v ' + (m.peak_timing_err_h == null ? '' : (m.timing_within_target ? '' : 'bad'));
 
-  let note = `Window <b>${res.hours} h</b> · rain <b>${res.rain_total_in}"</b> · ${res.stop_log_count} stop-logs. ` +
+  let note = `Window <b>${res.hours} h</b> · rain <b>${res.rain_total_in}"</b> · stop logs ${logsLabel(res.stop_logs)}. ` +
     'Predicted uses <b>real observed rain</b> (not a forecast), anchored to the gauge at the start — so this isolates model error. ' +
     'Most informative across a rain event; nearly flat in dry spells.';
   if (!res.data_fresh) note += ' <span class="warn">gauge not reporting recently — readings may be stale.</span>';

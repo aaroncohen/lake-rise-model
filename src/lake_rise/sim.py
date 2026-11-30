@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 from .bundle import InputBundle, ScenarioRain
 
 
@@ -43,7 +43,7 @@ class SimulatedSource:
         self,
         as_of: datetime,
         current_elevation_abs_ft: float,
-        stop_log_count: int,
+        stop_logs: StopLogSetting,
         scenarios: dict[str, list[float]] | None = None,
         trailing_rainfall_in: list[float] | None = None,
         initial_sm_in: float | None = None,
@@ -52,7 +52,7 @@ class SimulatedSource:
     ):
         self.as_of = as_of
         self.current_elevation_abs_ft = current_elevation_abs_ft
-        self.stop_log_count = stop_log_count
+        self.stop_logs = stop_logs
         self.scenarios = scenarios or {}
         self.trailing_rainfall_in = trailing_rainfall_in or []
         self.initial_sm_in = initial_sm_in
@@ -60,17 +60,17 @@ class SimulatedSource:
         self.rainfall_has_gaps = rainfall_has_gaps
 
     @classmethod
-    def single_storm(cls, as_of: datetime, current_elevation_abs_ft: float, stop_log_count: int,
+    def single_storm(cls, as_of: datetime, current_elevation_abs_ft: float, stop_logs: StopLogSetting,
                      storm_in: list[float], **kwargs) -> "SimulatedSource":
         """Drive all three scenarios with the same series (deterministic anchor run)."""
-        return cls(as_of, current_elevation_abs_ft, stop_log_count,
+        return cls(as_of, current_elevation_abs_ft, stop_logs,
                    scenarios={"low": storm_in, "median": storm_in, "high": storm_in}, **kwargs)
 
     def build_bundle(self) -> InputBundle:
         return InputBundle(
             as_of=self.as_of,
             current_elevation_abs_ft=self.current_elevation_abs_ft,
-            stop_log_count=self.stop_log_count,
+            stop_logs=self.stop_logs,
             trailing_rainfall_in=self.trailing_rainfall_in,
             forecast_scenarios=[ScenarioRain(name=n, hourly_in=h) for n, h in self.scenarios.items()],
             initial_sm_in=self.initial_sm_in,

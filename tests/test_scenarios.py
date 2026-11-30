@@ -9,6 +9,7 @@ from lake_rise.bundle import InputBundle, ScenarioRain
 from lake_rise.predict import _exceedance_probability, predict
 from lake_rise.scenarios import synthesize_scenarios
 from lake_rise.sources.fixture import FixtureSource
+from lake_rise.artifact import StopLogSetting
 from pathlib import Path
 
 
@@ -75,7 +76,7 @@ def test_noaa_dry_feed_unlocks_critical_crossing(art):
     crest = art.thresholds_abs_ft.dam_crest                 # 342.2
     scen = synthesize_scenarios(art, [0.0] * 24, month=1, noaa_high_total_in=16.0)
     bundle = InputBundle(
-        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=341.9, stop_log_count=0,
+        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=341.9, stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=scen,
     )
     res = predict(bundle, art)
@@ -101,7 +102,7 @@ def test_gappy_data_floors_state_at_seasonal_normal(art):
     so a genuinely wet hindcast would be untouched."""
     trailing = [0.0] * (20 * 24)              # 20 d no rain -> hindcast drains below normal
     common = dict(as_of=datetime(2026, 7, 15), current_elevation_abs_ft=339.5,
-                  stop_log_count=3,
+                  stop_logs=StopLogSetting(4, 3),
                   forecast_scenarios=synthesize_scenarios(art, [0.0] * 12, month=7))
     clean = predict(InputBundle(**common, trailing_rainfall_in=trailing,
                                 rainfall_has_gaps=False), art)
@@ -121,7 +122,7 @@ def test_predict_trajectories_are_monotone_in_scenario(art):
     bundle = InputBundle(
         as_of=datetime(2026, 1, 15),
         current_elevation_abs_ft=339.0,
-        stop_log_count=0,
+        stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=point_scen,
         initial_sm_in=art.hspf.LZSN_in,
     )
@@ -137,7 +138,7 @@ def test_peak_includes_current_elevation_during_recession(art):
     start = datetime(2026, 1, 15)
     current = 341.9                                   # already elevated, above early_warning
     bundle = InputBundle(
-        as_of=start, current_elevation_abs_ft=current, stop_log_count=0,
+        as_of=start, current_elevation_abs_ft=current, stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=synthesize_scenarios(art, [0.0] * 48, month=1),  # dry -> recession
     )
     res = predict(bundle, art)
@@ -155,7 +156,7 @@ def test_hours_to_crest_zero_when_already_over_threshold(art):
     start = datetime(2026, 1, 15)
     ew = art.thresholds_abs_ft.early_warning
     bundle = InputBundle(
-        as_of=start, current_elevation_abs_ft=ew + 0.2, stop_log_count=0,
+        as_of=start, current_elevation_abs_ft=ew + 0.2, stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=synthesize_scenarios(art, [0.0] * 24, month=1),
     )
     res = predict(bundle, art)
@@ -199,7 +200,7 @@ def test_predict_flags_stale_data(art):
     bundle = InputBundle(
         as_of=datetime(2026, 1, 15),
         current_elevation_abs_ft=339.0,
-        stop_log_count=0,
+        stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=synthesize_scenarios(art, [0.0] * 12),
         rainfall_has_gaps=True,
     )
@@ -213,7 +214,7 @@ def test_predict_flags_out_of_validated_geometry(art):
     _, hi = art.geometry.valid_elev_range_ft
 
     calm = InputBundle(
-        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=339.0, stop_log_count=0,
+        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=339.0, stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=synthesize_scenarios(art, [0.0] * 12),
     )
     calm_res = predict(calm, art)
@@ -222,7 +223,7 @@ def test_predict_flags_out_of_validated_geometry(art):
     # Start just below the crest and dump a heavy storm so the high scenario climbs
     # past the top of the validated geometry band.
     flood = InputBundle(
-        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=342.8, stop_log_count=0,
+        as_of=datetime(2026, 1, 15), current_elevation_abs_ft=342.8, stop_logs=StopLogSetting(2, 0),
         forecast_scenarios=synthesize_scenarios(art, [0.5] * 24),
     )
     flood_res = predict(flood, art)
@@ -239,3 +240,19 @@ def test_fixture_source_roundtrip(art):
     result = predict(bundle, art)
     assert result.freeboard_ft == art.thresholds_abs_ft.dam_crest - bundle.current_elevation_abs_ft
     assert 0.0 <= result.p_cross_crest <= 1.0
+
+
+def test_a_blocked_main_spillway_peaks_higher_than_an_open_one(art):
+    """The operator's "main blocked" switch: the aux carries everything, so the same storm
+    peaks higher, and the prediction says which crests it used."""
+    common = dict(as_of=datetime(2026, 1, 15), current_elevation_abs_ft=339.4,
+                  forecast_scenarios=synthesize_scenarios(art, sim.constant_storm(0.15, 48)),
+                  initial_sm_in=art.hspf.LZSN_in)
+    open_ = predict(InputBundle(**common, stop_logs=StopLogSetting(2, 1)), art)
+    blocked = predict(InputBundle(**common, stop_logs=StopLogSetting(2, 1, main_blocked=True)), art)
+    med = {r.name: r for r in open_.scenarios}["median"], {r.name: r for r in blocked.scenarios}["median"]
+    assert med[1].peak_elevation > med[0].peak_elevation + 0.05
+    assert blocked.input_summary["stop_logs"] == {"main": 2, "aux": 1, "main_blocked": True}
+    assert blocked.input_summary["spillway_crests_ft"]["primary_blocked"] is True
+    assert open_.input_summary["spillway_crests_ft"]["primary_blocked"] is False
+    assert blocked.input_summary["control_elev_ft"] == blocked.input_summary["spillway_crests_ft"]["auxiliary"]

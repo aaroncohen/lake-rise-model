@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from lake_rise import model, storm_record as SR
-from lake_rise.artifact import load_artifact
+from lake_rise.artifact import StopLogSetting, load_artifact
 from lake_rise.cli import app
 from lake_rise.geometry import control_elev_for_stop_logs
 
@@ -16,7 +16,7 @@ runner = CliRunner()
 def _self_truth_record(art, label="synthetic", perturb_truth=0.0) -> SR.StormRecord:
     """Build a StormRecord whose 'observed' gauge IS the model's own forward trajectory
     (optionally offset by ``perturb_truth`` ft), so scoring the same artifact gives ~0 error."""
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     rain_start = datetime(2026, 3, 1, tzinfo=timezone.utc)
     t0 = rain_start + timedelta(hours=24)
     now = t0 + timedelta(hours=24)
@@ -30,7 +30,7 @@ def _self_truth_record(art, label="synthetic", perturb_truth=0.0) -> SR.StormRec
         label=label, captured_at=now.isoformat(), source="synthetic", notes="model self-truth",
         rain_start=rain_start.isoformat(), rain_hourly=rain, level_by_hour=truth,
         t0=t0.isoformat(), now=now.isoformat(), control_elev=control.spill_start_ft,
-        stop_log_count=art.stop_logs.summer_count, stop_log_unit="logs",
+        stop_log_count=3, aux_stop_log_count=2, stop_log_unit="per_spillway",
     )
 
 
@@ -129,8 +129,60 @@ def test_from_archive_uses_the_recorded_stop_log_count(art):
                    stop_log_count=3)            # 3 boards, recorded before the switch
         for i in range(int((end - start).total_seconds() // 3600) + 1)])
     captured = SR.from_archive(art, rec, t0, end, label="a")
-    assert (captured.stop_log_count, captured.stop_log_unit) == (2, "logs")
-    assert SR.from_archive(art, rec, t0, end, label="a", stop_log_count=0).stop_log_count == 0
+    # 3 boards = 2 EAP logs = main 3 / aux 2, frozen per spillway.
+    assert (captured.stop_log_count, captured.aux_stop_log_count, captured.stop_log_unit) == (3, 2, "per_spillway")
+    assert SR.record_stop_logs(art, captured) == StopLogSetting(3, 2)
+    over = SR.from_archive(art, rec, t0, end, label="a", stop_logs=StopLogSetting(2, 0))
+    assert SR.record_stop_logs(art, over) == StopLogSetting(2, 0)
     # A record of boards from before the switch replays as logs.
-    legacy = captured.model_copy(update={"stop_log_count": 3, "stop_log_unit": "boards"})
-    assert SR.stop_logs_in_logs(art, legacy) == 2
+    legacy = captured.model_copy(update={"stop_log_count": 3, "stop_log_unit": "boards",
+                                         "aux_stop_log_count": None})
+    assert SR.record_stop_logs(art, legacy) == StopLogSetting(3, 2)
+
+
+@pytest.mark.parametrize("update, setting", [
+    ({"stop_log_count": 3, "stop_log_unit": "boards"}, StopLogSetting(3, 2)),     # 3 boards = 2 logs
+    ({"stop_log_count": 1, "stop_log_unit": "boards"}, StopLogSetting(2, 0)),
+    ({"stop_log_count": 1, "stop_log_unit": "logs"}, StopLogSetting(2, 1)),
+    ({"stop_log_count": 3, "stop_log_unit": "logs"}, StopLogSetting(4, 3)),
+    ({"stop_log_count": 3, "aux_stop_log_count": 1, "stop_log_unit": "per_spillway"}, StopLogSetting(3, 1)),
+    ({"stop_log_count": 3, "aux_stop_log_count": None, "stop_log_unit": "per_spillway"}, StopLogSetting(3, 2)),
+    ({"stop_log_count": 2, "aux_stop_log_count": 1, "stop_log_unit": "per_spillway", "main_blocked": True},
+     StopLogSetting(2, 1, True)),
+    ({"stop_log_count": None, "stop_log_unit": "per_spillway"}, StopLogSetting(2, 1)),   # Mar 2: winter default
+])
+def test_a_records_setting_reads_every_unit(art, update, setting):
+    rec = _self_truth_record(art).model_copy(update=update)
+    assert SR.record_stop_logs(art, rec) == setting
+
+
+def test_a_per_spillway_record_round_trips_and_replays_its_crests(art, tmp_path):
+    rec = _self_truth_record(art).model_copy(update={"stop_log_count": 2, "aux_stop_log_count": 0,
+                                                     "main_blocked": True})
+    p = tmp_path / "s.json"
+    SR.save(rec, p)
+    back = SR.load(p)
+    assert back == rec and SR.record_stop_logs(art, back) == StopLogSetting(2, 0, True)
+    # The blocked main changes the replay: the record no longer matches its own (open) truth.
+    assert SR.score(art, back)["metrics"]["rmse_ft"] > SR.score(art, _self_truth_record(art))["metrics"]["rmse_ft"]
+
+
+def test_from_archive_freezes_the_archived_aux_count_and_blocked_switch(art):
+    """In the per-spillway era the archived aux helper and blocked switch at T0 are what the
+    record freezes; before it the aux reading is ignored (the EAP count sets both)."""
+    from lake_rise.calibration.archive import ContinuousRecord, HourSample
+
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    t0 = start + timedelta(days=40)
+    end = t0 + timedelta(hours=24)
+    rec = ContinuousRecord(samples=[
+        HourSample(hour=(start + timedelta(hours=i)).isoformat(), elev_ft=338.9, rain_in=0.0,
+                   stop_log_count=3, aux_stop_log_count=1, main_blocked=True)
+        for i in range(int((end - start).total_seconds() // 3600) + 1)])
+    eap_era = SR.from_archive(art, rec, t0, end, label="a")
+    assert SR.record_stop_logs(art, eap_era) == StopLogSetting(4, 3, True)        # 3 EAP logs
+    per = art.model_copy(update={"stop_logs": art.stop_logs.model_copy(
+        update={"main_counts_from": start})})
+    captured = SR.from_archive(per, rec, t0, end, label="a")
+    assert (captured.stop_log_count, captured.aux_stop_log_count, captured.main_blocked) == (3, 1, True)
+    assert SR.record_stop_logs(per, captured) == StopLogSetting(3, 1, True)

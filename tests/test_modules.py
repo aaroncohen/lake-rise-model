@@ -7,10 +7,10 @@ from datetime import datetime, timedelta
 import pytest
 
 from lake_rise import model, units
-from lake_rise.artifact import Overtopping
+from lake_rise.artifact import Overtopping, StopLogSetting
 from lake_rise.geometry import (
     control_elev_for_stop_logs,
-    default_stop_log_count,
+    default_stop_logs,
     surface_area_acres,
     storage_acft,
 )
@@ -147,7 +147,7 @@ def test_groundwater_seeded_so_standing_baseflow_is_nonzero(art):
     assert unseeded.s_agw == 0.0
     # With no rain at all, the seeded store still discharges a steady, nonzero baseflow.
     start = datetime(2026, 1, 1)
-    control = control_elev_for_stop_logs(art, 0)
+    control = control_elev_for_stop_logs(art, art.stop_logs.from_legacy(0))
     state = model.initial_state(art, h0=control.spill_start_ft, sm0=art.hspf.LZSN_in, month=start.month)
     _, recs = model.run(art, state, [0.0] * 24, start, control)
     assert recs[0].q_agw_cfs > 0.0          # standing baseflow present immediately
@@ -158,7 +158,7 @@ def test_percolation_recharges_gw_below_saturation(art):
     """Light rain that never saturates the soil still recharges groundwater and produces
     baseflow -- the dry-season case that was previously flat zero (no overflow -> no GW)."""
     start = datetime(2026, 6, 1)
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     h0 = control.spill_start_ft
     lzsn = art.hspf.LZSN_in
     # Start groundwater EMPTY to isolate percolation (not the seasonal seed).
@@ -262,43 +262,120 @@ def test_geometry_matches_documented_hard_points(art):
 
 
 def test_stop_log_crests_follow_the_survey(art):
-    """Counted the EAP's way (2026-11-25 laser survey): 1 log = main 0.98 / aux 0.99 on the
-    stick; each log moves both by ~5 in, except that pulling the aux log (0 logs) leaves the
-    main spillway's base boards in."""
+    """Each spillway counted its own way (2026-11-25 laser survey, Klev 2026-11-29): main 2 =
+    0.98, aux 1 = 0.99 on the stick; the main's two bottom logs are 3.5 in on a mortared 3.5-in
+    base board, the logs above (and every aux log) ~5 in."""
     off = art.datum.sensor_to_absolute_offset_ft
     sl = art.stop_logs
-    stick = {n: tuple(round(x - off, 3) for x in control_elev_for_stop_logs(art, n))
-             for n in range(sl.max_count + 1)}
-    assert stick[1] == (0.98, 0.99)
-    assert stick[0] == (0.98, round(0.99 - sl.log_height_ft, 3))        # aux log out, main stays
-    for n in range(1, sl.max_count):
-        assert round(stick[n + 1][0] - stick[n][0], 3) == sl.log_height_ft
-        assert round(stick[n + 1][1] - stick[n][1], 3) == sl.log_height_ft
+
+    def stick(setting):
+        return tuple(round(x - off, 3) for x in control_elev_for_stop_logs(art, setting)[:2])
+
+    assert stick(StopLogSetting(2, 1)) == (0.98, 0.99)
+    assert [round(sl.primary.crest_stick_ft(n), 3) for n in (0, 2, 3)] == [0.397, 0.98, 1.397]
+    assert abs(sl.primary.crest_stick_ft(1) - 0.688) <= 0.001
+    assert [round(sl.auxiliary.crest_stick_ft(n), 3) for n in (0, 1, 2)] == [0.573, 0.99, 1.407]
     # Water first passes the logs at the lower crest.
-    assert art.spill_start_elev(0) == control_elev_for_stop_logs(art, 0).auxiliary_ft
-    assert art.spill_start_elev(1) == control_elev_for_stop_logs(art, 1).primary_ft
-    # The main's bare sill sits under its three 3.5-in base boards.
-    assert round(sl.primary.sill_stick_ft(sl.log_height_ft), 3) == 0.105
-    # In an emergency the main's two removable base boards come out (the bottom one is
-    # mortared); the aux has nothing below its pulled log.
+    assert art.spill_start_elev(StopLogSetting(2, 0)) == control_elev_for_stop_logs(art, StopLogSetting(2, 0)).auxiliary_ft
+    assert art.spill_start_elev(StopLogSetting(2, 1)) == control_elev_for_stop_logs(art, StopLogSetting(2, 1)).primary_ft
+    # The main's bare sill sits under its mortared board and two 3.5-in logs; the aux's is
+    # right under its log.
+    assert round(sl.primary.sill_stick_ft(), 3) == 0.105
+    assert round(sl.auxiliary.sill_stick_ft(), 3) == 0.573
+    # In an emergency every removable log comes out: the main down to its mortared board.
     lowest = art.emergency_control()
     assert round(lowest.primary_ft - off, 3) == round(0.98 - 2 * 0.2917, 3)
-    assert lowest.auxiliary_ft == control_elev_for_stop_logs(art, 0).auxiliary_ft
+    assert lowest == control_elev_for_stop_logs(art, StopLogSetting(0, 0))
     with pytest.raises(ValueError):
-        control_elev_for_stop_logs(art, sl.max_count + 1)
-    # Seasonal default per the EAP: summer normal 2 logs, winter normal 1 (the 0.97 ft pool).
-    assert default_stop_log_count(art.stop_logs, 7, 1) == 2
-    assert default_stop_log_count(art.stop_logs, 1, 1) == 1
+        control_elev_for_stop_logs(art, StopLogSetting(sl.primary.max_count + 1, 1))
+    with pytest.raises(ValueError):
+        control_elev_for_stop_logs(art, StopLogSetting(2, sl.auxiliary.max_count + 1))
+    # Seasonal default per the EAP: summer normal main 3 / aux 2, winter main 2 / aux 1.
+    assert default_stop_logs(art.stop_logs, 7, 1) == StopLogSetting(3, 2)
+    assert default_stop_logs(art.stop_logs, 1, 1) == StopLogSetting(2, 1)
 
 
-def test_board_counts_recorded_before_the_switch_read_as_logs(art):
-    """The helper and archive counted main-spillway boards (one more than the logs) until the
-    switch; a count recorded before ``board_counts_before`` converts, one after does not."""
-    cut = art.stop_logs.board_counts_before
-    assert art.stop_logs.logs_from_record(2, cut - timedelta(hours=1)) == 1
-    assert art.stop_logs.logs_from_record(0, cut - timedelta(hours=1)) == 0
-    assert art.stop_logs.logs_from_record(1, cut) == 1
-    assert art.stop_logs.logs_from_record(None, cut) is None
+@pytest.mark.parametrize("eap, crests", [(0, (0.98, 0.573)), (1, (0.98, 0.99)),
+                                         (2, (1.397, 1.407)), (3, (1.814, 1.824))])
+def test_every_legacy_eap_count_gives_the_crests_it_gave_before(art, eap, crests):
+    """The old single "EAP logs" count still reads history (archive, storm records): each maps
+    to the per-spillway setting with exactly the crests the count used to give."""
+    off = art.datum.sensor_to_absolute_offset_ft
+    c = control_elev_for_stop_logs(art, art.stop_logs.from_legacy(eap))
+    assert (round(c.primary_ft - off, 3), round(c.auxiliary_ft - off, 3)) == crests
+
+
+def _era_artifact(art):
+    """The artifact with the per-spillway era switched on a day after the board era ends."""
+    sl = art.stop_logs
+    return sl.model_copy(update={"main_counts_from": sl.board_counts_before + timedelta(days=1)})
+
+
+def test_a_recorded_setting_is_read_for_its_era(art):
+    """Old main boards (EAP logs + 1) before ``board_counts_before``, EAP logs until
+    ``main_counts_from``, then the main's own count with the aux helper's."""
+    sl = _era_artifact(art)
+    boards = sl.board_counts_before - timedelta(hours=1)
+    eap = sl.board_counts_before
+    per = sl.main_counts_from
+    assert sl.setting_from_record(2, None, None, boards) == StopLogSetting(2, 1)     # 2 boards = 1 log
+    assert sl.setting_from_record(0, None, None, boards) == StopLogSetting(2, 0)
+    assert sl.setting_from_record(2, 0, None, eap) == StopLogSetting(3, 2)          # EAP 2; aux ignored
+    assert sl.setting_from_record(3, 1, None, per) == StopLogSetting(3, 1)          # its own counts
+    assert sl.setting_from_record(1, 0, None, per) == StopLogSetting(1, 0)
+    assert sl.setting_from_record(None, 1, True, per) is None
+    # Counts past a leg's max are clamped.
+    assert sl.setting_from_record(9, 9, None, per) == StopLogSetting(sl.primary.max_count, sl.auxiliary.max_count)
+
+
+def test_a_missing_aux_reading_pairs_the_main_with_the_pull_sequence(art):
+    sl = _era_artifact(art)
+    at = sl.main_counts_from
+    assert sl.setting_from_record(3, None, None, at) == StopLogSetting(3, 2)
+    assert sl.setting_from_record(2, None, None, at) == StopLogSetting(2, 1)   # highest aux paired with 2
+    assert sl.setting_from_record(1, None, None, at) == StopLogSetting(1, 0)   # not in the sequence
+
+
+def test_the_blocked_switch_carries_through_every_era(art):
+    sl = _era_artifact(art)
+    for at in (sl.board_counts_before - timedelta(hours=1), sl.board_counts_before, sl.main_counts_from):
+        assert sl.setting_from_record(2, 1, True, at).main_blocked is True
+        assert sl.setting_from_record(2, 1, None, at).main_blocked is False
+
+
+def test_the_artifacts_helper_still_holds_eap_logs_after_the_board_era(art):
+    """``main_counts_from`` is unset in the artifact: every reading since the board era is EAP
+    logs, mapped to both spillways."""
+    sl = art.stop_logs
+    later = sl.board_counts_before + timedelta(days=30)
+    assert sl.setting_from_record(1, 0, None, later) == StopLogSetting(2, 1)
+    assert sl.setting_from_record(2, None, None, later) == StopLogSetting(3, 2)
+
+
+@pytest.mark.parametrize("current, options", [
+    (StopLogSetting(3, 2), [StopLogSetting(2, 1), StopLogSetting(2, 0)]),
+    (StopLogSetting(2, 1), [StopLogSetting(2, 0)]),
+    (StopLogSetting(2, 0), []),
+    (StopLogSetting(3, 1), [StopLogSetting(2, 1), StopLogSetting(2, 0)]),   # off the sequence
+    (StopLogSetting(3, 2, True), [StopLogSetting(2, 1, True), StopLogSetting(2, 0, True)]),
+])
+def test_pull_options_step_down_the_pull_sequence(art, current, options):
+    assert art.stop_logs.pull_options(current) == options
+
+
+def test_a_blocked_main_passes_no_water_and_the_aux_carries_it(art):
+    sp = art.spillway
+    open_ = art.spillway_control(StopLogSetting(2, 1))
+    blocked = art.spillway_control(StopLogSetting(2, 1, main_blocked=True))
+    assert blocked.spill_start_ft == blocked.auxiliary_ft > open_.spill_start_ft
+    h = 341.5
+    aux_only = _leg_flow(sp.auxiliary, blocked.auxiliary_ft, sp.rated_head_elev_ft, h, sp.weir_exponent)
+    assert spillway_outflow_cfs(sp, h, blocked) == pytest.approx(aux_only)
+    assert spillway_outflow_cfs(sp, h, blocked) < spillway_outflow_cfs(sp, h, open_)
+    # Between the two crests the open main spills; blocked, nothing passes yet.
+    between = (open_.primary_ft + open_.auxiliary_ft) / 2
+    assert spillway_outflow_cfs(sp, between, open_) > 0.0
+    assert spillway_outflow_cfs(sp, between, blocked) == 0.0
 
 
 def test_m6_spillway_zero_below_control_rises_above(art):
@@ -307,13 +384,13 @@ def test_m6_spillway_zero_below_control_rises_above(art):
     assert spillway_outflow_cfs(sp, 338.0, control) == 0.0          # well below -> nothing
     assert spillway_outflow_cfs(sp, 342.0, control) > 100           # ~combined capacity at 342
     # Each leg spills over its own crest: with the aux log out only the aux passes water.
-    zero = control_elev_for_stop_logs(art, 0)
+    zero = control_elev_for_stop_logs(art, art.stop_logs.from_legacy(0))
     between = (zero.auxiliary_ft + zero.primary_ft) / 2
     assert spillway_outflow_cfs(sp, between, zero) > 0.0
     assert spillway_outflow_cfs(sp, zero.auxiliary_ft, zero) == 0.0
     # Calibrated (2026-11-04): open-water evaporation carries the dry-season loss, so there is
     # no seam seepage below the control -- consistent with the operator seeing no outflow.
-    c3 = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    c3 = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     h = c3.spill_start_ft - 0.1
     assert spillway_outflow_cfs(sp, h, c3) == 0.0
     # The mechanism itself: with a nonzero coefficient, both legs seep just below a 3-log
@@ -346,7 +423,7 @@ def test_m6_physical_crest_lengths_corroborate_reported_capacity(art):
     assert q_aux_342 < sp.auxiliary.capacity_cfs_at_342
     # Raising the crest with stop-logs cuts discharge at a fixed elevation (a weir with
     # less head passes less water) — the accuracy gain over a fixed-capacity model.
-    c3 = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    c3 = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     assert spillway_outflow_cfs(sp, 342.0, c3) < spillway_outflow_cfs(sp, 342.0, control0)
 
 
@@ -359,7 +436,7 @@ def test_m6_capacity_ratio_fallback_matches_physical_and_honors_raised_crest(art
     sp = art.spillway
     n, rated = sp.weir_exponent, sp.rated_head_elev_ft
     fallback_leg = sp.primary.model_copy(update={"crest_length_ft": None})  # forces the fallback
-    raised = control_elev_for_stop_logs(art, art.stop_logs.summer_count).primary_ft  # logs raise it
+    raised = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True)).primary_ft  # logs raise it
 
     # At the rated elevation with the crest raised, the fallback tracks the physical branch...
     phys = _leg_flow(sp.primary, raised, rated, rated, n)
@@ -427,7 +504,7 @@ def test_m6_overtopping_engages_above_crest(art):
     sp = art.spillway
     ot = sp.overtopping
     n = sp.weir_exponent
-    control0 = control_elev_for_stop_logs(art, 0)
+    control0 = control_elev_for_stop_logs(art, art.stop_logs.from_legacy(0))
     # No overtopping at or below the low point (the crest sag where it begins).
     assert overtopping_outflow_cfs(ot, ot.crest_elev_ft, n) == 0.0
     # It turns on smoothly and grows monotonically through the sag-to-bridge interval.
@@ -455,7 +532,7 @@ def test_m6_overtopping_onset_is_gradual_on_a_sloped_crest(art):
     assert overtopping_outflow_cfs(ot, h_deck + 0.5, n) > sloped
     # Total outflow above the crest = both legs + the overtopping term (additive).
     h = ot.crest_elev_ft + 1.0
-    control0 = control_elev_for_stop_logs(art, 0)
+    control0 = control_elev_for_stop_logs(art, art.stop_logs.from_legacy(0))
     total = spillway_outflow_cfs(sp, h, control0)
     legs = total - overtopping_outflow_cfs(ot, h, n)
     assert abs(total - (legs + overtopping_outflow_cfs(ot, h, n))) < 1e-6

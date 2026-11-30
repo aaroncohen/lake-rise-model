@@ -30,9 +30,9 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from . import backtest
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 from .bundle import SpinupState
-from .geometry import control_elev_for_stop_logs, default_stop_log_count, recorded_stop_log_count
+from .geometry import control_elev_for_stop_logs, default_stop_logs, recorded_stop_logs
 from .calibration.archive import ContinuousRecord
 from .predict import spinup_from_state, spinup_to_state
 from .fsutil import atomic_write_text
@@ -59,9 +59,13 @@ class StormRecord(BaseModel):
     control_elev: float                         # where water first passed the logs (informational)
     stop_log_count: int | None = None
     # How ``stop_log_count`` counts: "boards" (records captured before 2026-11-26: main-spillway
-    # boards, one more than the EAP's logs) or "logs". The replay rebuilds both legs' crests from
-    # the count in logs (``stop_logs_in_logs``).
-    stop_log_unit: Literal["boards", "logs"] = "boards"
+    # boards, one more than the EAP's logs), "logs" (the EAP's single count, through
+    # ``StopLogs.legacy_eap_counts``) or "per_spillway" (the main's own count, with
+    # ``aux_stop_log_count`` and ``main_blocked``). The replay rebuilds both legs' crests from it
+    # (``record_stop_logs``).
+    stop_log_unit: Literal["boards", "logs", "per_spillway"] = "boards"
+    aux_stop_log_count: int | None = None
+    main_blocked: bool = False
     anchor_h0: float | None = None
     sm0: float | None = None
     # The T0 watershed state the live backtest spun up from the archive (archive replay); None
@@ -78,7 +82,7 @@ ARCHIVE_CAPTURE_TRAILING_HOURS = 240
 
 
 def from_archive(art: Artifact, record: ContinuousRecord, t0: datetime, end: datetime, label: str,
-                 notes: str = "", stop_log_count: int | None = None) -> StormRecord:
+                 notes: str = "", stop_logs: StopLogSetting | None = None) -> StormRecord:
     """Freeze ``[t0, end]`` from the continuous archive into a StormRecord -- the offline twin of
     ``LiveHASource.capture_storm``, with no ~10-day retention deadline (the archive keeps true
     hourly rain, the de-spiked gauge, and the weather). Freezes the same T0 spin-up
@@ -99,9 +103,11 @@ def from_archive(art: Artifact, record: ContinuousRecord, t0: datetime, end: dat
              if t0_h - timedelta(hours=2) <= h <= end_h and by_hour[h].elev_ft is not None}
     if not level:
         raise ValueError(f"no archived lake level between {t0_h.isoformat()} and {end_h.isoformat()}")
-    archived = by_hour[t0_h].stop_log_count if t0_h in by_hour else None
-    count = (stop_log_count if stop_log_count is not None
-             else recorded_stop_log_count(art, archived, t0_h))
+    s0 = by_hour.get(t0_h)
+    setting = (stop_logs if stop_logs is not None
+               else recorded_stop_logs(art, s0.stop_log_count if s0 else None, t0_h,
+                                       s0.aux_stop_log_count if s0 else None,
+                                       s0.main_blocked if s0 else None))
     gaps = sum(r is None for r in rain)
     if gaps:
         notes = f"{notes}; {gaps} h of rain missing in the archive (driven as 0.0)" if notes else             f"{gaps} h of rain missing in the archive (driven as 0.0)"
@@ -114,8 +120,9 @@ def from_archive(art: Artifact, record: ContinuousRecord, t0: datetime, end: dat
         rain_start=rain_start.isoformat(), rain_hourly=[0.0 if r is None else r for r in rain],
         level_by_hour={k.isoformat(): round(v, 3) for k, v in sorted(level.items())},
         t0=t0_h.isoformat(), now=end_h.isoformat(),
-        control_elev=control_elev_for_stop_logs(art, count).spill_start_ft, stop_log_count=count,
-        stop_log_unit="logs",
+        control_elev=control_elev_for_stop_logs(art, setting).spill_start_ft,
+        stop_log_count=setting.main, aux_stop_log_count=setting.aux,
+        main_blocked=setting.main_blocked, stop_log_unit="per_spillway",
         spinup_state=(spinup_from_state(replay[0], replay[1]["history_days"],
                                         baseflow_scale=replay[1]["baseflow_assimilation"].get("scale"))
                       if replay else None),
@@ -147,14 +154,21 @@ def load_dataset(directory: str | Path | None = None) -> list[StormRecord]:
     return records
 
 
-def stop_logs_in_logs(art: Artifact, record: StormRecord) -> int:
-    """The record's stop-log count in the EAP's logs: a board count (older records) is one more
-    than the logs; a missing count is the seasonal default at T0."""
+def record_stop_logs(art: Artifact, record: StormRecord) -> StopLogSetting:
+    """The record's stop-log setting: a board count (older records) is one more than the EAP's
+    logs, which map through ``StopLogs.legacy_eap_counts``; a per-spillway record is read as is;
+    a missing count is the seasonal default at T0."""
     t0 = datetime.fromisoformat(record.t0)
+    sl = art.stop_logs
     if record.stop_log_count is None:
-        return default_stop_log_count(art.stop_logs, t0.month, t0.day)
+        return default_stop_logs(sl, t0.month, t0.day)._replace(main_blocked=record.main_blocked)
+    if record.stop_log_unit == "per_spillway":
+        main = max(0, min(record.stop_log_count, sl.primary.max_count))
+        aux = (sl.aux_for_main(main) if record.aux_stop_log_count is None
+               else max(0, min(record.aux_stop_log_count, sl.auxiliary.max_count)))
+        return StopLogSetting(main, aux, record.main_blocked)
     n = record.stop_log_count - 1 if record.stop_log_unit == "boards" else record.stop_log_count
-    return max(0, min(n, art.stop_logs.max_count))
+    return sl.from_legacy(n)._replace(main_blocked=record.main_blocked)
 
 
 def score(art: Artifact, record: StormRecord) -> dict[str, Any]:
@@ -168,7 +182,7 @@ def score(art: Artifact, record: StormRecord) -> dict[str, Any]:
         level_by_hour=level_by_hour,
         t0=datetime.fromisoformat(record.t0),
         now=datetime.fromisoformat(record.now),
-        control_elev=control_elev_for_stop_logs(art, stop_logs_in_logs(art, record)),
+        control_elev=control_elev_for_stop_logs(art, record_stop_logs(art, record)),
         sm0=record.sm0,
         anchor_h0=record.anchor_h0,
         state0=(spinup_to_state(art, record.spinup_state, 0.0)        # h <- gauge at T0

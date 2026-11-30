@@ -62,25 +62,26 @@ class Board:
 def leg_boards(art: Artifact) -> dict[str, list[Board]]:
     """Each leg's stack, bottom first, from the bare sill to the summer-normal crest."""
     sl = art.stop_logs
-    h = sl.log_height_ft
     out: dict[str, list[Board]] = {}
     for key, leg in (("primary", sl.primary), ("auxiliary", sl.auxiliary)):
         boards: list[Board] = []
-        z = leg.sill_stick_ft(h)
-        for i, bh in enumerate(leg.base_board_heights_ft):
-            mortared = i < leg.mortared_boards
-            # Measured boards hung from the surveyed 1-log crest: their tops are measured too.
-            boards.append(Board(z, z + bh, "Base board",
-                                "mortared in place" if mortared else "removable in an emergency",
-                                top_measured=leg.logs_below_one_log == 0, height_measured=True))
+        z = leg.sill_stick_ft()
+        # A board hung below the surveyed crest has a measured top when every log between it
+        # and the crest has a measured height.
+        below_known = leg.surveyed_count <= leg.measured_log_heights
+        for bh in leg.fixed_board_heights_ft:
+            boards.append(Board(z, z + bh, "Base board", "mortared in place",
+                                top_measured=below_known, height_measured=leg.fixed_boards_measured))
             z += bh
-        for n in range(1, sl.summer_count + 1):
-            top = leg.crest_stick_ft(n, h)
-            if top <= z + 1e-9:
-                continue                      # this count doesn't add a log on this leg
-            boards.append(Board(z, top, f"Log {n}",
-                                "in for winter" if n <= sl.winter_count else "added for summer",
-                                added=n > sl.winter_count, top_measured=n == 1))
+        for n in range(1, leg.summer_count + 1):
+            top = leg.crest_stick_ft(n)
+            winter = n <= leg.winter_count
+            note = ("in for winter" if winter else "added for summer")
+            if winter and n <= sl.floor().main and key == "primary":
+                note = "in for winter · pulled only in an emergency"
+            boards.append(Board(z, top, f"Log {n}", note, added=not winter,
+                                top_measured=n == leg.surveyed_count or (n < leg.surveyed_count and below_known),
+                                height_measured=n <= leg.measured_log_heights))
             z = top
         out[key] = boards
     return out
@@ -222,11 +223,11 @@ def render_svg(art: Artifact) -> str:
         body.append(_concrete(x - PIER_W, _y(pier_top), PIER_W, _y(sill)))            # piers
         body.append(_concrete(x + w, _y(pier_top), PIER_W, _y(sill)))
         leg_sl = getattr(sl, key)
-        crests = {round(leg_sl.crest_stick_ft(sl.winter_count, sl.log_height_ft), 6): "overflow (winter)",
-                  round(leg_sl.crest_stick_ft(sl.summer_count, sl.log_height_ft), 6): "overflow (summer)"}
+        crests = {round(leg_sl.crest_stick_ft(leg_sl.winter_count), 6): "overflow (winter)",
+                  round(leg_sl.crest_stick_ft(leg_sl.summer_count), 6): "overflow (summer)"}
         body += _stack(x, w, boards[key], crests)
         body.append(_rich(x + w / 2, _y(sill) + 18,
-                          f"bare sill · {_val(sill, getattr(sl, key).logs_below_one_log == 0)}",
+                          f"bare sill · {_val(sill, leg_sl.surveyed_count <= leg_sl.measured_log_heights and leg_sl.fixed_boards_measured)}",
                           size=11.5, anchor="middle", fill=MUTED, style="italic"))
         if soffit is not None:
             ys = _y(soffit)
@@ -267,9 +268,9 @@ def render_svg(art: Artifact) -> str:
     notes = [
         "Vertical: to scale, in stick feet (the lake staff gauge). Horizontal: representative only; "
         "the left/right placement of the spillways is schematic.",
-        f"Stop logs: laser-level survey 2026-11-25. Winter normal = {sl.winter_count} log (shown solid), "
-        f"summer normal = {sl.summer_count} logs (added logs dashed). Logs ~{_inches(sl.log_height_ft)}; "
-        "main base boards 3½″.",
+        f"Stop logs: laser-level survey 2026-11-25. Winter normal: main {sl.primary.winter_count} logs on its "
+        f"mortared base board, aux {sl.auxiliary.winter_count} (solid); summer adds one log to each (dashed). "
+        f"Main's winter logs and base board 3½″; the others ~{_inches(sl.auxiliary.log_heights_ft[0])}.",
         "EAP lines are the EAP's Water Level / Action Table (KI08-0195, rev. 2026-11) as written. Purple ticks: the "
         "model's overtopping levels (the stick-to-dam datum is not surveyed).",
         "Opening tops are estimates: the main's (the bridge underside) is inferred from its rating; the aux's "
@@ -291,6 +292,7 @@ def render_svg(art: Artifact) -> str:
     title = [f'<rect width="{WIDTH:.0f}" height="{height:.0f}" fill="{PAPER}"/>',
              _text(LEFT_GAUGE - 40, 34, "Crystal Lake Dam · spillways and stop logs, front elevation",
                    size=20, weight="700"),
-             _text(LEFT_GAUGE - 40, 56, "Heights in stick feet. Winter setup (1 log) solid; summer logs dashed.",
+             _text(LEFT_GAUGE - 40, 56, f"Heights in stick feet. Winter setup ({sl.seasonal_default(installed=False).label()}) "
+                   "solid; summer logs dashed.",
                    size=13, fill=MUTED)]
     return "\n".join([head, defs, *title, *_legend(LABEL_X, 28), *_gauge(), *body, "</svg>"]) + "\n"

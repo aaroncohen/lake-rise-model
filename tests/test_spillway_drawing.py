@@ -8,8 +8,8 @@ def test_each_stack_runs_from_the_bare_sill_to_the_summer_crest(art):
     sl = art.stop_logs
     for key, boards in leg_boards(art).items():
         leg = getattr(sl, key)
-        assert abs(boards[0].bottom - leg.sill_stick_ft(sl.log_height_ft)) < 1e-9
-        assert abs(boards[-1].top - leg.crest_stick_ft(sl.summer_count, sl.log_height_ft)) < 1e-9
+        assert abs(boards[0].bottom - leg.sill_stick_ft()) < 1e-9
+        assert abs(boards[-1].top - leg.crest_stick_ft(leg.summer_count)) < 1e-9
         assert all(abs(a.top - b.bottom) < 1e-9 for a, b in zip(boards, boards[1:]))   # no gaps
         assert [b.added for b in boards] == sorted(b.added for b in boards)        # summer logs on top
 

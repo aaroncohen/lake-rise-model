@@ -94,73 +94,139 @@ def _utc(t: datetime) -> datetime:
 
 class SpillwayControl(NamedTuple):
     """The crest each spillway leg spills over (ft, absolute) for one stop-log setting. The two
-    legs carry their own stop logs and are not always level with each other (pulling the aux
-    log leaves the main spillway's base boards in), so the spillway needs both."""
+    legs carry their own stop logs and are not always level with each other, so the spillway
+    needs both. ``primary_blocked``: the main spillway passes nothing (debris under the bridge,
+    operator switch), so the aux carries all the outflow."""
     primary_ft: float
     auxiliary_ft: float
+    primary_blocked: bool = False
 
     @property
     def spill_start_ft(self) -> float:
-        """The lake level where water first passes over the stop logs (the lower crest)."""
+        """The lake level where water first passes over the stop logs (the lower open crest)."""
+        if self.primary_blocked:
+            return self.auxiliary_ft
         return min(self.primary_ft, self.auxiliary_ft)
 
 
+class StopLogSetting(NamedTuple):
+    """What is in the two spillways: the main spillway's removable logs above its mortared base
+    board (winter 2, summer 3), the aux spillway's logs (winter 1, summer 2), and whether the
+    operator has marked the main blocked."""
+    main: int
+    aux: int
+    main_blocked: bool = False
+
+    def as_dict(self) -> dict:
+        return {"main": int(self.main), "aux": int(self.aux), "main_blocked": bool(self.main_blocked)}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "StopLogSetting":
+        return cls(int(d["main"]), int(d["aux"]), bool(d.get("main_blocked", False)))
+
+    def label(self) -> str:
+        """Short operator text: "main 2 · aux 1" (plus "main blocked")."""
+        s = f"main {self.main} · aux {self.aux}"
+        return s + " · main blocked" if self.main_blocked else s
+
+
 class StopLogLeg(_ArtifactModel):
-    # Surveyed top of this leg's stop logs with "1 log" in (the EAP's count), stick ft.
-    crest_one_log_stick_ft: float
-    # Logs below the 1-log crest that come out as the count drops to 0: the aux spillway's
-    # single log (1). The main spillway's base boards stay in at 0 (0).
-    logs_below_one_log: int = 0
-    # Boards under the 1-log crest that stay in at every count (bottom first): the main
-    # spillway's base boards. No count pulls them; in an emergency all but the bottom
-    # ``mortared_boards`` can come out (``Artifact.emergency_control``).
-    base_board_heights_ft: list[float] = Field(default_factory=list)
-    mortared_boards: int = 0
+    """One spillway's stop logs, counted the way operators count them (Klev, 2026-11-29)."""
+    # The count at the 2026-11-25 laser survey and the crest it measured (stick ft).
+    surveyed_count: int
+    surveyed_crest_stick_ft: float
+    # Removable logs, bottom first (ft). A count past the list repeats the last height.
+    log_heights_ft: list[float]
+    # Boards that never come out (the main's mortared base board), bottom first (ft).
+    fixed_board_heights_ft: list[float] = Field(default_factory=list)
+    winter_count: int
+    summer_count: int
+    max_count: int
+    # Provenance for the drawing: how many of the bottom removable logs have measured heights
+    # (the main's 3.5-in logs; the 5-in logs are approximate), and whether the fixed boards do.
+    measured_log_heights: int = 0
+    fixed_boards_measured: bool = False
 
-    def crest_stick_ft(self, count: int, log_height_ft: float) -> float:
-        """Crest (stick ft) with ``count`` logs in: one log height per log from the 1-log crest,
-        down to the lowest the count reaches on this leg."""
-        n = max(int(count), 1 - self.logs_below_one_log)
-        return self.crest_one_log_stick_ft + (n - 1) * log_height_ft
+    def _height(self, i: int) -> float:
+        return self.log_heights_ft[min(i, len(self.log_heights_ft) - 1)]
 
-    def emergency_crest_stick_ft(self, log_height_ft: float) -> float:
-        """Lowest crest reachable (stick ft): every log out, and every base board but the
-        mortared ones."""
-        return self.sill_stick_ft(log_height_ft) + sum(self.base_board_heights_ft[:self.mortared_boards])
+    def crest_stick_ft(self, count: int) -> float:
+        """Top of the stop logs (stick ft) with ``count`` removable logs in."""
+        n, s = int(count), self.surveyed_count
+        if n <= s:
+            return self.surveyed_crest_stick_ft - sum(self._height(i) for i in range(n, s))
+        return self.surveyed_crest_stick_ft + sum(self._height(i) for i in range(s, n))
 
-    def sill_stick_ft(self, log_height_ft: float) -> float:
-        """Bare sill (stick ft): every log and base board out."""
-        return (self.crest_one_log_stick_ft - self.logs_below_one_log * log_height_ft
-                - sum(self.base_board_heights_ft))
+    def sill_stick_ft(self) -> float:
+        """Bare sill (stick ft): every log and fixed board out."""
+        return self.crest_stick_ft(0) - sum(self.fixed_board_heights_ft)
 
 
 class StopLogs(_ArtifactModel):
-    # Counted the EAP's way: "1 log" is the aux spillway's single log with the main spillway's
-    # base boards, the two tops surveyed against the stick; each log added (or, on the aux,
-    # removed) moves the crest by ``log_height_ft``. Heights are in stick ft; the artifact
-    # converts them with the datum (``Artifact.spillway_control``).
-    log_height_ft: float
-    max_count: int
+    """Both spillways' stop logs (stick ft; the artifact converts with the datum)."""
     primary: StopLogLeg
     auxiliary: StopLogLeg
     season_installed: StopLogSeason
-    summer_count: int        # seasonal default in season (EAP "summer, normal stop logs")
-    winter_count: int        # seasonal default off season (EAP "winter, normal stop logs")
-    # Before this instant the operator helper (and the archive) counted boards in the main
-    # spillway the old way, one more than the EAP's logs: those values are read as count - 1.
-    # None: every recorded count is in logs.
+    # The operator's order for pulling logs, highest setting first, each [main, aux]. Field
+    # what-ifs and the alert text step down it; below its last entry is the EAP's emergency step.
+    pull_sequence: list[tuple[int, int]]
+    # How the old single counts map to the two spillways: the EAP-log count (str) -> [main, aux].
+    legacy_eap_counts: dict[str, tuple[int, int]]
+    # Before this instant the helper (and the archive) counted the main's boards the old way, one
+    # more than the EAP logs (then read through ``legacy_eap_counts``). None: no such era.
     board_counts_before: datetime | None = None
+    # From this instant the helper is the main spillway's count and the aux has its own helper;
+    # before it (from ``board_counts_before``) the helper held EAP logs. None: still EAP logs.
+    main_counts_from: datetime | None = None
 
-    def logs_from_record(self, count: int | None, at: datetime) -> int | None:
-        """A recorded stop-log count (helper history, archive, storm record) in logs: a count
-        recorded before ``board_counts_before`` was in boards, one more than the logs."""
-        if count is None:
+    def seasonal_default(self, installed: bool) -> StopLogSetting:
+        leg = (lambda g: g.summer_count) if installed else (lambda g: g.winter_count)
+        return StopLogSetting(leg(self.primary), leg(self.auxiliary))
+
+    def from_legacy(self, eap_logs: int) -> StopLogSetting:
+        n = max(0, min(int(eap_logs), max(int(k) for k in self.legacy_eap_counts)))
+        main, aux = self.legacy_eap_counts[str(n)]
+        return StopLogSetting(main, aux)
+
+    def aux_for_main(self, main: int) -> int:
+        """The aux count normally paired with ``main`` (no aux reading): the highest the pull
+        sequence pairs with it, else 0."""
+        auxes = [a for m, a in self.pull_sequence if m == int(main)]
+        return max(auxes) if auxes else 0
+
+    def setting_from_record(self, main_raw: int | None, aux_raw: int | None,
+                            blocked_raw: bool | None, at: datetime) -> StopLogSetting | None:
+        """A recorded setting (helper state or history, archive hour, storm record) read for its
+        era: old boards before ``board_counts_before``, EAP logs until ``main_counts_from``, the
+        two spillways' own counts after. None when the main count is missing."""
+        if main_raw is None:
             return None
-        n = int(count)
-        cut = self.board_counts_before
-        if cut is not None and _utc(at) < _utc(cut):
-            n = max(0, n - 1)
-        return min(n, self.max_count)
+        n, t = int(main_raw), _utc(at)
+        blocked = bool(blocked_raw)
+        if self.board_counts_before is not None and t < _utc(self.board_counts_before):
+            s = self.from_legacy(max(0, n - 1))
+        elif self.main_counts_from is None or t < _utc(self.main_counts_from):
+            s = self.from_legacy(n)
+        else:
+            main = max(0, min(n, self.primary.max_count))
+            aux = self.aux_for_main(main) if aux_raw is None else int(aux_raw)
+            s = StopLogSetting(main, max(0, min(aux, self.auxiliary.max_count)))
+        return s._replace(main_blocked=blocked)
+
+    def pull_options(self, current: StopLogSetting) -> list[StopLogSetting]:
+        """The settings below ``current`` the operator could pull to, in pulling order: the
+        sequence's entries at or below it on both spillways (and not equal to it)."""
+        out = []
+        for m, a in self.pull_sequence:
+            s = StopLogSetting(m, a, current.main_blocked)
+            if m <= current.main and a <= current.aux and (m, a) != (current.main, current.aux):
+                out.append(s)
+        return out
+
+    def floor(self) -> StopLogSetting:
+        """The last entry of the pull sequence: as low as the logs go before the emergency step."""
+        m, a = self.pull_sequence[-1]
+        return StopLogSetting(m, a)
 
 
 class SpillwayLeg(_ArtifactModel):
@@ -401,27 +467,25 @@ class Artifact(_ArtifactModel):
     uncertainty: Uncertainty
     validation_targets: ValidationTargets
 
-    def spillway_control(self, count: int) -> SpillwayControl:
-        """Both legs' crests (absolute ft) with ``count`` stop logs in (the EAP's count)."""
+    def spillway_control(self, setting: StopLogSetting) -> SpillwayControl:
+        """Both legs' crests (absolute ft) for a stop-log setting."""
         sl = self.stop_logs
-        n = int(count)
-        if not 0 <= n <= sl.max_count:
-            raise ValueError(f"stop-log count {count} outside 0-{sl.max_count}")
+        for name, leg, n in (("main", sl.primary, setting.main), ("aux", sl.auxiliary, setting.aux)):
+            if not 0 <= int(n) <= leg.max_count:
+                raise ValueError(f"{name} stop-log count {n} outside 0-{leg.max_count}")
         off = self.datum.sensor_to_absolute_offset_ft
-        return SpillwayControl(round(off + sl.primary.crest_stick_ft(n, sl.log_height_ft), 3),
-                               round(off + sl.auxiliary.crest_stick_ft(n, sl.log_height_ft), 3))
+        return SpillwayControl(round(off + sl.primary.crest_stick_ft(setting.main), 3),
+                               round(off + sl.auxiliary.crest_stick_ft(setting.aux), 3),
+                               bool(setting.main_blocked))
 
-    def spill_start_elev(self, count: int) -> float:
-        """Where water first passes over the stop logs (absolute ft) with ``count`` logs in."""
-        return self.spillway_control(count).spill_start_ft
+    def spill_start_elev(self, setting: StopLogSetting) -> float:
+        """Where water first passes over the stop logs (absolute ft) for a setting."""
+        return self.spillway_control(setting).spill_start_ft
 
     def emergency_control(self) -> SpillwayControl:
-        """Both legs at their lowest reachable crests: the aux log out and the main spillway's
-        removable base boards out (the EAP's "remove the remaining stop logs")."""
-        sl = self.stop_logs
-        off = self.datum.sensor_to_absolute_offset_ft
-        return SpillwayControl(round(off + sl.primary.emergency_crest_stick_ft(sl.log_height_ft), 3),
-                               round(off + sl.auxiliary.emergency_crest_stick_ft(sl.log_height_ft), 3))
+        """Every removable log out of both spillways (the EAP's "remove the remaining stop
+        logs"): the main down to its mortared base board, the aux bare."""
+        return self.spillway_control(StopLogSetting(0, 0))
 
     def rated_control(self) -> SpillwayControl:
         """The crests the documented capacities were rated over: the regulatory design study's

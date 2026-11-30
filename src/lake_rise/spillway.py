@@ -137,13 +137,17 @@ def spillway_outflow_cfs(sp: Spillway, h_abs_ft: float, control: SpillwayControl
     auxiliary leg + dam-crest overtopping.
 
     Each leg spills over its own stop-log crest (``control``) and seeps through its seams
-    whenever water stands above them, including while spilling over the top."""
+    whenever water stands above them, including while spilling over the top. A blocked primary
+    (``control.primary_blocked``) passes nothing; overtopping is unaffected."""
     rated = sp.rated_head_elev_ft
     n = sp.weir_exponent
     k = sp.leakage.cfs_per_ft2
 
-    q_primary = _leg_flow(sp.primary, control.primary_ft, rated, h_abs_ft, n)
-    q_primary += seam_leakage_cfs(sp.primary, control.primary_ft, h_abs_ft, k)
+    if control.primary_blocked:
+        q_primary = 0.0     # operator switch: debris holds the main back, the aux takes it all
+    else:
+        q_primary = _leg_flow(sp.primary, control.primary_ft, rated, h_abs_ft, n)
+        q_primary += seam_leakage_cfs(sp.primary, control.primary_ft, h_abs_ft, k)
     q_aux = _leg_flow(sp.auxiliary, control.auxiliary_ft, rated, h_abs_ft, n)
     q_aux += seam_leakage_cfs(sp.auxiliary, control.auxiliary_ft, h_abs_ft, k)
 

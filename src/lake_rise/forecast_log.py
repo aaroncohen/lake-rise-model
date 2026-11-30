@@ -60,7 +60,7 @@ def forecast_record(bundle: InputBundle, result: PredictionResult, *, artifact_v
         "artifact_version": artifact_version,
         "horizon_hours": result.horizon_hours,
         "current_elevation_ft": _r(result.current_elevation),
-        "stop_log_count": bundle.stop_log_count,
+        "stop_logs": bundle.stop_logs.as_dict(),
         "data_fresh": result.data_fresh,
         "rainfall_has_gaps": bundle.rainfall_has_gaps,
         # Where the watershed state came from (live: "archive_replay", or the fallback

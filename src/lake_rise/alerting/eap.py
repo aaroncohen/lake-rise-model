@@ -12,7 +12,7 @@ is the colour the table (and the WQ pole) gives the row. The pool rows below the
 (summer 1.30, winter 0.97, winter with one extra log removed 0.65 ft) are stop-log
 heights, not alert levels. The model's crests come from the artifact's ``stop_logs`` (the
 2026-11-25 laser survey: winter 1 log ~0.98 ft, summer 2 logs ~1.40, 0 logs = aux log out),
-not from these pool numbers; ``geometry.default_stop_log_count`` picks the seasonal count.
+not from these pool numbers; ``geometry.default_stop_logs`` picks the seasonal setting.
 """
 
 from __future__ import annotations

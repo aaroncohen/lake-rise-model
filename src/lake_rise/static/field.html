@@ -224,7 +224,7 @@ const ICON = {
 const byKey = levels => Object.fromEntries(levels.map(lv => [lv.key, lv]));
 const levelText = lv => lv.reached ? `${lv.label} reached` : lv.pct == null ? lv.label : `${lv.label} ${lv.pct}%`;
 const levelTop = lv => lv.band_top_ft ?? lv.stick_ft;   // a band's label sits above its upper edge
-const ACTION_ICON = { pull_logs: 'boards', logs_out: 'boards', inspect: 'waves', monitor: 'clock' };
+const ACTION_ICON = { pull_logs: 'boards', logs_out: 'boards', clear_main: 'waves', inspect: 'waves', monitor: 'clock' };
 const actionIcon = id => ICON[id.startsWith('eap') ? 'alert' : ACTION_ICON[id]] || '';
 
 // The danger zones between bot and top on a value scale y(), across [x0, x0 + w].
@@ -473,23 +473,24 @@ function stopLogsHtml(d) {
   // Zone labels in a left gutter; the right margin leaves room for the last middle label.
   // shortcut: past 4 options the middle labels crowd; fine for the 0-3 logs the dam takes.
   const W = 334, G = 72, col = (W - G - 28) / n, y = v => 16 + (top - v) / (top - bot) * 192;
-  // 0 logs leaves the main spillway's base boards in, so no option is "pull all".
-  const caption = o => o.logs_in === sl.logs_in ? `Leave ${sl.logs_in}` : `Pull ${sl.logs_in - o.logs_in}`;
+  // The options stop at the pull sequence's floor (the main keeps its two 3.5-in logs), so none is "pull all".
+  const caption = o => `${o.caption} ${o.detail}`;
   let s = zones(L, y, 0, W, top, bot) + zoneLabels(d.levels, y, 4, W - 4, 208, top, bot);
   opts.forEach((o, i) => {
     const cx = G + col * (i + 0.5), ym = y(o.middle_ft);
     s += `<rect data-testid="option-bar" x="${(cx - 10).toFixed(1)}" y="${y(o.wet_ft).toFixed(1)}" width="20" height="${Math.max(2, y(o.dry_ft) - y(o.wet_ft)).toFixed(1)}" rx="4" class="f-water" fill-opacity="0.45"/>`;
     s += `<line class="s-text" x1="${(cx - 12).toFixed(1)}" y1="${ym.toFixed(1)}" x2="${(cx + 12).toFixed(1)}" y2="${ym.toFixed(1)}" stroke-width="3"/>`;
     s += `<text class="t-text halo" x="${(cx + 14).toFixed(1)}" y="${(ym + 4).toFixed(1)}" font-size="12" font-weight="700">${f2(o.middle_ft)}</text>`;
-    s += `<text class="t-text" x="${cx.toFixed(1)}" y="230" font-size="14" font-weight="700" text-anchor="middle">${caption(o)}</text>`;
-    s += `<text class="t-text" x="${cx.toFixed(1)}" y="254" font-size="18" font-weight="800" text-anchor="middle">${o.pct.overtop}%</text>`;
-    s += `<text class="t-muted" x="${cx.toFixed(1)}" y="270" font-size="11" text-anchor="middle">overtop</text>`;
+    s += `<text data-testid="option-caption" class="t-text" x="${cx.toFixed(1)}" y="230" font-size="14" font-weight="700" text-anchor="middle">${esc(o.caption)}</text>`;
+    s += `<text data-testid="option-detail" class="t-muted" x="${cx.toFixed(1)}" y="245" font-size="11" text-anchor="middle">${esc(o.detail)}</text>`;
+    s += `<text class="t-text" x="${cx.toFixed(1)}" y="268" font-size="18" font-weight="800" text-anchor="middle">${o.pct.overtop}%</text>`;
+    s += `<text class="t-muted" x="${cx.toFixed(1)}" y="284" font-size="11" text-anchor="middle">overtop</text>`;
   });
   const label = '3-day peak range by option. '
     + opts.map(o => `${caption(o)}: ${f2(o.dry_ft)} to ${f2(o.wet_ft)} ft, middle ${f2(o.middle_ft)}, overtop ${o.pct.overtop}%.`).join(' ');
   return `<section class="card" data-testid="stop-logs" aria-label="Stop logs">`
-    + `<div class="sl-h">Stop logs: ${sl.logs_in} in${sl.is_default ? ' (default)' : ''}</div>`
-    + `<svg class="chart" viewBox="0 0 ${W} 276" role="img" aria-label="${esc(label)}">${s}</svg></section>`;
+    + `<div class="sl-h">Stop logs: ${esc(sl.label)}${sl.is_default ? ' (default)' : ''}${sl.main_blocked ? ' · main blocked' : ''}</div>`
+    + `<svg class="chart" viewBox="0 0 ${W} 290" role="img" aria-label="${esc(label)}">${s}</svg></section>`;
 }
 
 
@@ -545,7 +546,7 @@ function dataBody(d, x) {
       : x.surface_age_min != null ? `Lake gauge: no surface reading for ${dur(x.surface_age_min)}, showing the last one`
       : x.gauge_age_min == null ? `Lake gauge: ${d.unavailable ? "can't reach" : 'unknown'}` : `Lake gauge: ${x.gauge_age_min} min ago`,
     `Rain gauge: ${n1(x.rain_gauge_24h_in)}", last 24 h`,
-    `Stop logs: ${x.stop_log_count}${x.stop_log_default ? ' (default)' : ''}`,
+    `Stop logs: ${x.stop_logs_label}${x.stop_logs_default ? ' (default)' : ''}`,
     `Rain forecast: ${x.rain_source === 'ensemble' && d.ensemble_cycle ? `ECMWF ${dayHour(new Date(d.ensemble_cycle))} run`
       : x.rain_source === 'point_forecast' ? 'Apple only' : 'none'}`,
     ...(x.agreement_pct == null ? [] : [`Agreement: ${x.agreement_label}, ${x.agreement_pct}% within ${f2(x.agreement_tol_ft)} ft`]),

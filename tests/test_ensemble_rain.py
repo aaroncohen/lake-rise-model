@@ -11,6 +11,7 @@ from lake_rise.bundle import InputBundle, ScenarioRain
 from lake_rise.predict import predict
 from lake_rise.scenarios import calibrate_members, ensemble_members
 from lake_rise.sources.snapshot import bundle_from_snapshot
+from lake_rise.artifact import StopLogSetting
 
 CYCLE = datetime(2026, 11, 14, 0, tzinfo=timezone.utc)
 IDENTITY = EnsembleDayCalibration(mean_scale=1.0, spread_scale=1.0, added_spread=0.0)
@@ -81,7 +82,7 @@ def test_a_stale_run_is_not_used(identity):
 
 def _bundle(members: list[list[float]]) -> InputBundle:
     return InputBundle(
-        as_of=CYCLE + timedelta(hours=12), current_elevation_abs_ft=339.0, stop_log_count=2,
+        as_of=CYCLE + timedelta(hours=12), current_elevation_abs_ft=339.0, stop_logs=StopLogSetting(3, 2),
         ensemble_members=[ScenarioRain(name=f"member {i}", hourly_in=r)
                           for i, r in enumerate(members)],
         ensemble_cycle=CYCLE)
@@ -203,10 +204,10 @@ def test_they_can_differ_when_one_member_is_far_above_the_rest(art):
 
 def test_replay_assumes_the_lake_at_the_spill_crest_when_the_hour_has_no_reading(art):
     from lake_rise.cli import replay_lake
-    from lake_rise.geometry import control_elev_for_stop_logs, default_stop_log_count
+    from lake_rise.geometry import control_elev_for_stop_logs, default_stop_logs
 
     as_of = datetime(2026, 4, 1, tzinfo=timezone.utc)
-    crest = control_elev_for_stop_logs(art, default_stop_log_count(art.stop_logs, 4, 1)).spill_start_ft
+    crest = control_elev_for_stop_logs(art, default_stop_logs(art.stop_logs, 4, 1)).spill_start_ft
     assert replay_lake(art, None, as_of) == (crest, True)
     assert replay_lake(art, 339.1, as_of) == (339.1, False)
 

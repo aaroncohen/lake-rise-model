@@ -21,10 +21,11 @@ from pydantic import BaseModel, Field
 from . import forecast_log, historical
 from .alerting.rules import evaluate
 from .alerting.service import live_source
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 from .bundle import InputBundle, ScenarioRain
 from .field import FieldSummary, summarize
 from .field_example import example_summary
+from .geometry import default_stop_logs
 from .lake_filter import TREND_MIN_MINUTES
 from .predict import PredictionResult, predict, scenario_rain
 from .presets import STORM_PRESETS, build_storm
@@ -66,7 +67,10 @@ class StormSpec(BaseModel):
 class SimulateRequest(BaseModel):
     """Situational lake/watershed state + a storm to project (visualization page)."""
     current_elevation_abs_ft: float
-    stop_log_count: int = Field(3, ge=0, le=3)
+    # Stop logs in each spillway and the main-blocked switch; None -> the month's seasonal default.
+    main_logs: int | None = Field(None, ge=0)
+    aux_logs: int | None = Field(None, ge=0)
+    main_blocked: bool | None = None
     initial_sm_in: float | None = None     # None -> seasonal default for the month
     initial_s_if_in: float = 0.0
     month: int = Field(1, ge=1, le=12)     # season drives PET + seasonal SM default
@@ -79,7 +83,10 @@ class LivePredictRequest(BaseModel):
     storm: StormSpec | None = None
     start_offset_h: int = Field(0, ge=0, le=168)   # dry-lead hours before storm (what-if only)
     horizon_h: int = Field(72, ge=6, le=168)
-    stop_log_count: int | None = None   # None -> live/seasonal default; else a what-if override
+    # What-if overrides of the live stop logs, each on its own (None -> the helpers' value).
+    main_logs: int | None = Field(None, ge=0)
+    aux_logs: int | None = Field(None, ge=0)
+    main_blocked: bool | None = None
 
 
 _BACKTEST_MAX_HOURS = 240   # HAConfig default trailing_days (10) * 24
@@ -88,7 +95,23 @@ _BACKTEST_MAX_HOURS = 240   # HAConfig default trailing_days (10) * 24
 class BacktestRequest(BaseModel):
     """Request a backtest over the past N hours."""
     hours_back: int = 48
-    stop_log_count: int | None = None   # None -> seasonal default at T0
+    # Overrides of the stop logs (None -> the helpers now, else the seasonal default at T0).
+    main_logs: int | None = Field(None, ge=0)
+    aux_logs: int | None = Field(None, ge=0)
+    main_blocked: bool | None = None
+
+
+def _stop_logs_override(art: Artifact, base: StopLogSetting, req) -> StopLogSetting:
+    """``base`` with the request's per-spillway overrides applied, each clamped to its leg."""
+    sl = art.stop_logs
+    return StopLogSetting(
+        base.main if req.main_logs is None else max(0, min(req.main_logs, sl.primary.max_count)),
+        base.aux if req.aux_logs is None else max(0, min(req.aux_logs, sl.auxiliary.max_count)),
+        base.main_blocked if req.main_blocked is None else bool(req.main_blocked))
+
+
+def _has_override(req) -> bool:
+    return any(v is not None for v in (req.main_logs, req.aux_logs, req.main_blocked))
 
 
 def _storm_series(art: Artifact, spec: StormSpec) -> list[float]:
@@ -347,17 +370,21 @@ def create_app(art: Artifact | None = None) -> FastAPI:
         return {
             "lzsn_in": art.hspf.LZSN_in,
             "seasonal_sm_default_in": {m: round(art.seasonal_sm_default(m), 2) for m in range(1, 13)},
-            # Where water first passes the stop logs, by count (the lower of the two legs' crests).
-            "control_elev_ft": {c: art.spill_start_elev(c)
-                                for c in range(0, art.stop_logs.max_count + 1)},
+            # Each spillway's stop-log crest (abs ft) by its own count.
+            "main_crest_elev_ft": {c: art.spillway_control(StopLogSetting(c, 0)).primary_ft
+                                   for c in range(0, art.stop_logs.primary.max_count + 1)},
+            "aux_crest_elev_ft": {c: art.spillway_control(StopLogSetting(0, c)).auxiliary_ft
+                                  for c in range(0, art.stop_logs.auxiliary.max_count + 1)},
             "thresholds_abs_ft": art.thresholds_abs_ft.model_dump(),
             # WQ-pole / staff "stick" reading = absolute elevation - this offset.
             "sensor_to_absolute_offset_ft": art.datum.sensor_to_absolute_offset_ft,
             "backtest_max_hours": _BACKTEST_MAX_HOURS,
             # Season when stop-logs are in (UI computes the seasonal default count).
             "stop_log_season_installed": art.stop_logs.season_installed.model_dump(),
-            "stop_log_summer_count": art.stop_logs.summer_count,
-            "stop_log_winter_count": art.stop_logs.winter_count,
+            "stop_logs_summer": art.stop_logs.seasonal_default(installed=True).as_dict(),
+            "stop_logs_winter": art.stop_logs.seasonal_default(installed=False).as_dict(),
+            "stop_logs_max": {"main": art.stop_logs.primary.max_count,
+                              "aux": art.stop_logs.auxiliary.max_count},
         }
 
     @app.post("/backtest")
@@ -371,10 +398,11 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 detail="No live HA source configured (set HA_URL and HA_TOKEN).",
             )
         hours_back = max(6, min(req.hours_back, _BACKTEST_MAX_HOURS))
-        logs = (None if req.stop_log_count is None
-                else max(0, min(req.stop_log_count, art.stop_logs.max_count)))
         try:
-            result = LiveHASource(art, ha).fetch_backtest(hours_back, stop_log_count=logs)
+            source = LiveHASource(art, ha)
+            logs = (_stop_logs_override(art, source.current_stop_logs(datetime.now(timezone.utc)), req)
+                    if _has_override(req) else None)
+            result = source.fetch_backtest(hours_back, stop_logs=logs)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=502, detail=f"HA pull failed: {exc}") from exc
         log.info(
@@ -398,10 +426,12 @@ def create_app(art: Artifact | None = None) -> FastAPI:
             scenarios = synthesize_scenarios(art, series, month=req.month)
         else:
             scenarios = [ScenarioRain(name=n, hourly_in=series) for n in ("low", "median", "high")]
+        as_of = datetime(2026, req.month, 15)
         bundle = InputBundle(
-            as_of=datetime(2026, req.month, 15),
+            as_of=as_of,
             current_elevation_abs_ft=req.current_elevation_abs_ft,
-            stop_log_count=req.stop_log_count,
+            stop_logs=_stop_logs_override(
+                art, default_stop_logs(art.stop_logs, as_of.month, as_of.day), req),
             forecast_scenarios=scenarios,
             initial_sm_in=req.initial_sm_in,
             initial_s_if_in=req.initial_s_if_in,
@@ -461,9 +491,9 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 bundle = live_source(art, acfg).build_bundle()
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=502, detail=f"HA pull failed: {exc}") from exc
-            if req.stop_log_count is not None:
-                bundle = bundle.model_copy(update={"stop_log_count": max(
-                    0, min(req.stop_log_count, art.stop_logs.max_count))})
+            if _has_override(req):
+                bundle = bundle.model_copy(update={
+                    "stop_logs": _stop_logs_override(art, bundle.stop_logs, req)})
             scenarios = bundle.forecast_scenarios
             members = bundle.ensemble_members
             series = next(s.hourly_in for s in scenarios if s.name == "median")
@@ -488,7 +518,7 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 current_elevation_abs_ft=(
                     conditions.reading_ft + art.datum.sensor_to_absolute_offset_ft
                 ),
-                stop_log_count=conditions.stop_log_count,
+                stop_logs=conditions.stop_logs,
                 trailing_rainfall_in=conditions.trailing_rainfall_in,
                 forecast_scenarios=scenarios,
                 initial_sm_in=None,
@@ -499,11 +529,11 @@ def create_app(art: Artifact | None = None) -> FastAPI:
             recent = conditions.trailing_rainfall_in[-ha.trailing_days * 24:]
             bundle = source.with_archive_spinup(bundle, recent)
             # The same starting level as the default path: filtered on the live stop logs, then
-            # the caller's what-if count.
+            # the caller's what-if setting.
             bundle = source.with_filtered_level(bundle)
-            if req.stop_log_count is not None:
-                bundle = bundle.model_copy(update={"stop_log_count": max(
-                    0, min(req.stop_log_count, art.stop_logs.max_count))})
+            if _has_override(req):
+                bundle = bundle.model_copy(update={
+                    "stop_logs": _stop_logs_override(art, bundle.stop_logs, req)})
         result = predict(bundle, art)
         if members:                    # show the rain of the members picked as low/median/high
             scenarios = scenario_rain(bundle, result)
@@ -524,7 +554,7 @@ def create_app(art: Artifact | None = None) -> FastAPI:
             ),
             "current": {
                 "current_elevation_abs_ft": bundle.current_elevation_abs_ft,
-                "stop_log_count": bundle.stop_log_count,
+                "stop_logs": bundle.stop_logs.as_dict(),
                 "rain_rate_in_per_hr": conditions.rate_in_per_hr,
                 "rain_today_in": conditions.today_in,
                 "rain_week_in": conditions.week_in,
@@ -593,9 +623,9 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 decision = evaluate(result, bundle, art, cfg)
                 has_forecast = bool(result.ensemble_peaks_ft
                                     or any(s.hourly_in for s in bundle.forecast_scenarios))
-                options = ([(k, predict(bundle.model_copy(update={"stop_log_count": k}), art))
-                            for k in range(bundle.stop_log_count - 1, -1, -1)]
-                           if bundle.stop_log_count > 0 and has_forecast else [])
+                options = ([(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
+                            for s in art.stop_logs.pull_options(bundle.stop_logs)]
+                           if has_forecast else [])
                 # The filter's rate (P10) once it has run 2 h past any stop-log cut; else the
                 # 30-min median's hour-on-hour change.
                 est = getattr(src, "lake_estimate", None)
@@ -637,11 +667,11 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                         return (s.status.observed_eap or {}).get("title")
 
                     advice = summary if title(summary) != title(last) else last
-                    logs = (summary if getattr(last.details, "stop_log_count", None)
-                            != summary.details.stop_log_count else last)
+                    logs = (summary if getattr(last.details, "stop_logs_label", None)
+                            != summary.details.stop_logs_label else last)
                     details = last.details.model_copy(update={k: getattr(summary.details, k) for k in (
-                        "gauge_age_min", "surface_age_min", "rain_gauge_24h_in", "stop_log_count",
-                        "stop_log_default", "soil_pct")}) if last.details else summary.details
+                        "gauge_age_min", "surface_age_min", "rain_gauge_24h_in", "stop_logs_label",
+                        "stop_logs_default", "main_blocked", "soil_pct")}) if last.details else summary.details
                     summary = summary.model_copy(update={
                         "details": details,
                         **{k: getattr(last, k) for k in _FIELD_FORECAST_PARTS},

@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
+from lake_rise.artifact import StopLogSetting
+from lake_rise.geometry import default_stop_logs
 from lake_rise.sources.snapshot import bundle_from_snapshot
 from lake_rise.sources.live_ha import (
     HAConfig,
@@ -72,8 +74,12 @@ _BUCKET_STATES = {
 }
 
 
+_AUX_HELPER = "input_number.crystal_lake_aux_stop_logs"
+_BLOCKED_HELPER = "input_boolean.crystal_lake_main_spillway_blocked"
+
 _FLAT_MINUTE_HISTORY = {"sensor.crystal_lake_depth": "1.36",
-                        "input_number.crystal_lake_stop_logs": "3.0"}
+                        "input_number.crystal_lake_stop_logs": "3.0",
+                        _AUX_HELPER: "1.0", _BLOCKED_HELPER: "off"}
 
 
 def _handler(request: httpx.Request) -> httpx.Response:
@@ -90,7 +96,7 @@ def _handler(request: httpx.Request) -> httpx.Response:
         now = datetime.now(timezone.utc)
         window_start = path.split("/api/history/period/", 1)[1]
         if params.get("filter_entity_id") in _FLAT_MINUTE_HISTORY:
-            # The raw depth and the stop-log helper: flat since the window start, so the lake
+            # The raw depth and the stop-log helpers: flat since the window start, so the lake
             # filter runs (on a flat 1.36) with no stop-log cut.
             return httpx.Response(200, json=[[{
                 "state": _FLAT_MINUTE_HISTORY[params["filter_entity_id"]],
@@ -129,49 +135,88 @@ def live_source(art):
     return LiveHASource(art, cfg, client=client)
 
 
-def test_fetch_snapshot(live_source):
+def _seasonal(art):
+    now = datetime.now(timezone.utc)
+    return default_stop_logs(art.stop_logs, now.month, now.day)
+
+
+def test_fetch_snapshot(live_source, art):
     snap = live_source.fetch_snapshot()
     assert snap.lake_depth_reading_ft == 1.36
     assert snap.forecast_point_in == [0.05, 0.10, 0.0]
     assert snap.forecast_pop_frac == [0.8, 0.7, 0.2]
-    assert snap.stop_log_count in (1, 2)  # date-based default: summer 2 logs, winter 1
+    assert snap.stop_logs == _seasonal(art)       # no helpers: the date-based default, main open
     assert any(v > 0 for v in snap.trailing_rainfall_in)  # the event made it in
 
 
-@pytest.mark.parametrize("helper_state, expected", [("1.0", 1), ("0", 0), ("7", None),
-                                                    ("unavailable", None)])
+@pytest.mark.parametrize("helper_state, expected", [
+    ("1.0", StopLogSetting(2, 1)), ("0", StopLogSetting(2, 0)), ("3", StopLogSetting(4, 3)),
+    ("7", None), ("unavailable", None)])
 def test_stop_log_helper_overrides_the_seasonal_default(art, monkeypatch, helper_state, expected):
-    """The operator's board-count helper wins; a missing or out-of-range value falls back to
-    the date-based default rather than failing the forecast."""
+    """The operator's helper wins (in the artifact's era it still holds EAP logs, mapped to both
+    spillways); a missing or out-of-range value falls back to the date-based default rather than
+    failing the forecast."""
     monkeypatch.setitem(_BUCKET_STATES, "input_number.crystal_lake_stop_logs", helper_state)
     client = httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test")
     cfg = HAConfig(base_url="http://test", token="x",
                    stop_log_helper="input_number.crystal_lake_stop_logs")
-    count = LiveHASource(art, cfg, client=client).fetch_snapshot().stop_log_count
-    assert count == expected if expected is not None else count in (1, 2)
+    setting = LiveHASource(art, cfg, client=client).fetch_snapshot().stop_logs
+    assert setting == (expected if expected is not None else _seasonal(art))
 
 
-def _stop_log_source(art, monkeypatch, helper_state):
+def _stop_log_source(art, monkeypatch, helper_state, aux=None, blocked=None):
     monkeypatch.setitem(_BUCKET_STATES, "input_number.crystal_lake_stop_logs", helper_state)
+    if aux is not None:
+        monkeypatch.setitem(_BUCKET_STATES, _AUX_HELPER, aux)
+    if blocked is not None:
+        monkeypatch.setitem(_BUCKET_STATES, _BLOCKED_HELPER, blocked)
     client = httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test")
     cfg = HAConfig(base_url="http://test", token="x",
                    stop_log_helper="input_number.crystal_lake_stop_logs")
     return LiveHASource(art, cfg, client=client)
 
 
+def _per_spillway(art):
+    """The artifact with the helpers in their per-spillway era (from the end of the board era)."""
+    sl = art.stop_logs
+    return art.model_copy(update={"stop_logs": sl.model_copy(
+        update={"main_counts_from": sl.board_counts_before})})
+
+
 def test_stop_log_count_from_the_helper_is_not_a_default(art, monkeypatch):
     src = _stop_log_source(art, monkeypatch, "1.0")
     snap = src.fetch_snapshot()
-    assert (snap.stop_log_count, snap.stop_log_count_is_default) == (1, False)
-    assert bundle_from_snapshot(art, snap).stop_log_count_is_default is False
+    assert (snap.stop_logs, snap.stop_logs_is_default) == (StopLogSetting(2, 1), False)
+    assert bundle_from_snapshot(art, snap).stop_logs_is_default is False
 
 
 def test_missing_helper_gives_the_seasonal_default_marked_default(art, monkeypatch):
     src = _stop_log_source(art, monkeypatch, "unavailable")
     snap = src.fetch_snapshot()
-    assert snap.stop_log_count in (1, 2)
-    assert snap.stop_log_count_is_default is True
-    assert bundle_from_snapshot(art, snap).stop_log_count_is_default is True
+    assert snap.stop_logs == _seasonal(art)
+    assert snap.stop_logs_is_default is True
+    assert bundle_from_snapshot(art, snap).stop_logs_is_default is True
+
+
+@pytest.mark.parametrize("main, aux, blocked, expected, is_default", [
+    ("3.0", "1.0", "on", StopLogSetting(3, 1, True), False),
+    ("3.0", "1.0", "off", StopLogSetting(3, 1), False),
+    ("2.0", "0", "unavailable", StopLogSetting(2, 0), False),          # blocked unknown: open
+    ("3.0", "unavailable", "off", StopLogSetting(3, 2), False),        # no aux: paired with main 3
+    ("2.0", "9", "off", StopLogSetting(2, 1), False),                  # out of range: paired
+    ("unavailable", "0", "on", None, True),                            # no main: seasonal default
+])
+def test_the_helpers_give_each_spillway_its_count_in_their_era(art, monkeypatch, main, aux,
+                                                              blocked, expected, is_default):
+    art = _per_spillway(art)
+    snap = _stop_log_source(art, monkeypatch, main, aux=aux, blocked=blocked).fetch_snapshot()
+    want = expected if expected is not None else _seasonal(art)._replace(main_blocked=True)
+    assert (snap.stop_logs, snap.stop_logs_is_default) == (want, is_default)
+
+
+def test_the_aux_helper_is_ignored_while_the_main_helper_holds_eap_logs(art, monkeypatch):
+    snap = _stop_log_source(art, monkeypatch, "2.0", aux="0", blocked="on").fetch_snapshot()
+    assert snap.stop_logs == StopLogSetting(3, 2, True)      # EAP 2 logs; the switch still counts
 
 
 def test_build_bundle_applies_datum(live_source, art):
@@ -454,11 +499,28 @@ def test_empty_rain_history_flags_gaps_even_when_gauge_fresh(art):
 
 
 def test_fetch_backtest_stop_log_override(art):
-    """An explicit stop_log_count overrides the seasonal default."""
+    """An explicit setting overrides the helpers and the seasonal default."""
     client = httpx.Client(transport=httpx.MockTransport(_backtest_handler), base_url="http://test")
     src = LiveHASource(art, HAConfig(base_url="http://test", token="x"), client=client)
-    assert src.fetch_backtest(hours_back=3, stop_log_count=0)["stop_log_count"] == 0
-    assert src.fetch_backtest(hours_back=3, stop_log_count=2)["stop_log_count"] == 2
+    assert src.fetch_backtest(hours_back=3, stop_logs=StopLogSetting(2, 0))["stop_logs"] == {
+        "main": 2, "aux": 0, "main_blocked": False}
+    assert src.fetch_backtest(hours_back=3, stop_logs=StopLogSetting(3, 2, True))["stop_logs"] == {
+        "main": 3, "aux": 2, "main_blocked": True}
+
+
+def test_fetch_backtest_without_an_override_uses_the_helpers(art, monkeypatch):
+    client = httpx.Client(transport=httpx.MockTransport(_backtest_handler), base_url="http://test")
+    src = LiveHASource(art, HAConfig(base_url="http://test", token="x"), client=client)
+    t0 = datetime.now(timezone.utc) - timedelta(hours=3)
+    seasonal = default_stop_logs(art.stop_logs, t0.month, t0.day).as_dict()
+    assert src.fetch_backtest(hours_back=3)["stop_logs"] == seasonal         # no helpers
+    monkeypatch.setitem(_BUCKET_STATES, _BLOCKED_HELPER, "on")
+    assert src.fetch_backtest(hours_back=3)["stop_logs"] == {**seasonal, "main_blocked": True}
+    monkeypatch.setitem(_BUCKET_STATES, "input_number.crystal_lake_stop_logs", "0")
+    assert src.fetch_backtest(hours_back=3)["stop_logs"] == {"main": 2, "aux": 0, "main_blocked": True}
+    rec = src.capture_storm(hours_back=3, label="blocked")
+    assert (rec.stop_log_unit, rec.stop_log_count, rec.aux_stop_log_count, rec.main_blocked) == (
+        "per_spillway", 2, 0, True)
 
 
 def test_fetch_backtest(art):
@@ -480,7 +542,7 @@ def test_fetch_backtest(art):
     assert "rainfall_in" in result
     assert "rain_total_in" in result
     assert "metrics" in result
-    assert "stop_log_count" in result
+    assert "stop_logs" in result
     assert "data_fresh" in result
 
     # predicted and actual are lists of {valid_at, elevation}
@@ -496,8 +558,8 @@ def test_fetch_backtest(art):
     expected_abs = 1.40 + art.datum.sensor_to_absolute_offset_ft
     assert result["predicted"][0]["elevation"] == pytest.approx(expected_abs, abs=0.01)
 
-    # stop_log_count is an int, data_fresh is bool
-    assert isinstance(result["stop_log_count"], int)
+    # stop_logs is the setting as a dict, data_fresh is bool
+    assert set(result["stop_logs"]) == {"main", "aux", "main_blocked"}
     assert isinstance(result["data_fresh"], bool)
 
 
@@ -527,18 +589,21 @@ _DAILY_RAIN = "sensor.gw3000b_daily_rain_piezo"
 _STOP_LOGS = "input_number.crystal_lake_stop_logs"
 
 
-def _rain_source(art, rain_response, stop_log_rows=lambda now: []):
+def _rain_source(art, rain_response, stop_log_rows=lambda now: [], aux_rows=lambda now: [],
+                 blocked_rows=lambda now: []):
     """A LiveHASource whose daily-rain history is ``rain_response(now)`` (an httpx.Response),
-    whose lake history is a handful of healthy rows, and whose stop-log helper history is
-    ``stop_log_rows(now)`` (none by default)."""
+    whose lake history is a handful of healthy rows, and whose stop-log helpers' histories are
+    ``stop_log_rows(now)``, ``aux_rows(now)`` and ``blocked_rows(now)`` (none by default)."""
+    helpers = {_STOP_LOGS: stop_log_rows, _AUX_HELPER: aux_rows, _BLOCKED_HELPER: blocked_rows}
+
     def handler(request: httpx.Request) -> httpx.Response:
         params = dict(request.url.params)
         if request.url.path.startswith("/api/history/period/"):
             now = datetime.now(timezone.utc)
             if params.get("filter_entity_id") == _DAILY_RAIN:
                 return rain_response(now)
-            if params.get("filter_entity_id") == _STOP_LOGS:
-                return httpx.Response(200, json=[stop_log_rows(now)])
+            if params.get("filter_entity_id") in helpers:
+                return httpx.Response(200, json=[helpers[params["filter_entity_id"]](now)])
             return httpx.Response(200, json=[_lake_rows(now)])
         return httpx.Response(404)
 
@@ -598,6 +663,30 @@ def test_continuous_samples_record_the_stop_log_count(art):
     assert counts[0] == 3 and counts[-1] == 2
     assert counts.count(2) == 3                   # the hour it changed, and the two after
     assert all(s.stop_log_count is None for s in _rain_source(art, dry).continuous_samples())
+
+
+def test_continuous_samples_record_the_aux_count_and_the_blocked_switch(art):
+    """The aux helper and the main-blocked switch are archived per hour beside the main count
+    (stored as recorded); an unavailable switch is no reading, not "open"."""
+    def changed(first, then, minutes_ago):
+        def rows(now):
+            h = now.replace(minute=0, second=0, microsecond=0)
+            return [{"state": first, "last_changed": _window_start(now).isoformat()},
+                    {"state": then, "last_changed": (h - timedelta(minutes=minutes_ago)).isoformat()}]
+        return rows
+
+    dry = lambda now: httpx.Response(200, json=[[  # noqa: E731
+        {"state": "0.0", "last_changed": _window_start(now).isoformat()}]])
+    samples = _rain_source(art, dry, aux_rows=changed("2.0", "1.0", 160),
+                           blocked_rows=changed("off", "on", 100)).continuous_samples()
+    aux = [s.aux_stop_log_count for s in samples]
+    blocked = [s.main_blocked for s in samples]
+    assert aux[0] == 2 and aux[-1] == 1 and aux.count(1) == 3
+    assert blocked[0] is False and blocked[-1] is True and blocked.count(True) == 2
+    unavailable = _rain_source(art, dry, blocked_rows=changed("off", "unavailable", 100)).continuous_samples()
+    assert unavailable[0].main_blocked is False and unavailable[-1].main_blocked is None
+    assert all(s.aux_stop_log_count is None and s.main_blocked is None
+               for s in _rain_source(art, dry).continuous_samples())
 
 
 def test_continuous_samples_rain_is_the_hourly_accumulator_increase(art):
@@ -898,7 +987,7 @@ _HELPER = "input_number.crystal_lake_stop_logs"
 
 
 def _filter_source(art, *, depth=None, helper=None, smoothed=None, seen=None, rain=None,
-                   rain_reported_minutes_ago=0):
+                   rain_reported_minutes_ago=0, aux=None, blocked=None):
     """The standard live mock, dry unless ``rain(now, start)`` gives the daily accumulator's rows,
     with the raw depth's and the stop-log helper's history as ``depth(now, start)`` /
     ``helper(now, start)`` rows (None -> the flat default; an int -> that HTTP status) and the
@@ -915,7 +1004,8 @@ def _filter_source(art, *, depth=None, helper=None, smoothed=None, seen=None, ra
             now = datetime.now(timezone.utc)
             if seen is not None:
                 seen.append(entity)
-            rows = {_RAW_DEPTH: depth, _HELPER: helper, _DAILY_RAIN: rain or (lambda now_, s: [
+            rows = {_RAW_DEPTH: depth, _HELPER: helper, _AUX_HELPER: aux, _BLOCKED_HELPER: blocked,
+                    _DAILY_RAIN: rain or (lambda now_, s: [
                 {"state": "0.0", "last_changed": s}])}.get(entity)
             if entity == "sensor.crystal_lake_depth_smoothed" and smoothed is not None:
                 return httpx.Response(200, json=[smoothed(now)])
@@ -975,13 +1065,36 @@ def test_a_stop_log_change_cuts_the_filters_history(art, monkeypatch):
     est = src.lake_estimate
     # 119-121 minutes: the mock stamps the change from each request's clock, which can cross a
     # minute boundary after build_bundle read its own.
-    assert bundle.stop_log_count == 2 and 119 <= est.minutes <= 121
+    assert bundle.stop_logs == StopLogSetting(3, 2) and 119 <= est.minutes <= 121   # 2 EAP logs
     expected = estimate_lake(art, [1.00] * est.minutes, [0.0] * est.minutes,
                              inflow_cfs_by_minute=None,
-                             control_elev_abs=control_elev_for_stop_logs(art, 2),
+                             control_elev_abs=control_elev_for_stop_logs(art, bundle.stop_logs),
                              month=bundle.as_of.month)
     assert est.level_ft == pytest.approx(expected.level_ft, abs=1e-3)
     assert est.rate_ft_per_h == pytest.approx(expected.rate_ft_per_h, abs=1e-3)
+
+
+@pytest.mark.parametrize("which, rows", [
+    ("aux", lambda now, start: [{"state": "2.0", "last_changed": start}, _at(now, 90, "1.0")]),
+    ("blocked", lambda now, start: [{"state": "off", "last_changed": start}, _at(now, 90, "on")]),
+])
+def test_a_change_in_the_aux_or_blocked_helper_cuts_the_filters_history(art, monkeypatch, which, rows):
+    """Either spillway's setting changing moves the outflow just like the main's: the filter
+    runs on the minutes since the latest change of any helper."""
+    src = _filter_source(art, **{which: rows},
+                         helper=lambda now, start: [{"state": "1.0", "last_changed": start},
+                                                    _at(now, 300, "1.0")])
+    monkeypatch.setattr(src, "archive_replay", lambda as_of, rain: None)
+    src.build_bundle()
+    assert 89 <= src.lake_estimate.minutes <= 91
+
+
+def test_an_unavailable_blocked_switch_is_not_a_change(art, monkeypatch):
+    src = _filter_source(art, blocked=lambda now, start: [{"state": "off", "last_changed": start},
+                                                          _at(now, 90, "unavailable")])
+    monkeypatch.setattr(src, "archive_replay", lambda as_of, rain: None)
+    src.build_bundle()
+    assert src.lake_estimate.minutes == art.lake_filter.history_hours * 60
 
 
 def test_build_bundle_falls_back_to_the_30_min_median_when_the_minute_history_fails(art):

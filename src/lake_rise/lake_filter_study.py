@@ -27,9 +27,9 @@ from . import antecedent, gauge_minute, lake_filter, units
 from .artifact import Artifact, SpillwayControl, load_artifact
 from .calibration import archive
 from .fsutil import atomic_write_text
-from .geometry import recorded_stop_log_count, surface_area_acres
+from .geometry import recorded_stop_logs, surface_area_acres
 from .rain_correction import correct_hourly
-from .hourly import floor_hour, hour_grid, rain_hourly_from_daily_accumulator
+from .hourly import bool_rows, floor_hour, hour_grid, rain_hourly_from_daily_accumulator
 from .lake_filter import (
     DT_H,
     estimate_lake,
@@ -95,13 +95,14 @@ class StudyData:
     hourly_rain: list[float | None]      # per clock hour from floor_hour(start)
     inflow_hourly_cfs: list[float]       # the pure replay's watershed inflow, oldest first ...
     inflow_as_of: datetime               # ... the last one the hour ending here
-    control_elev_abs: np.ndarray         # per minute: (primary, auxiliary) stop-log crest, abs ft
+    control_elev_abs: np.ndarray         # per minute: (primary, auxiliary crest abs ft, primary blocked)
     art: Artifact | None = None          # for the rain gauge's pre-gain correction
 
 
 def _control(d: StudyData, k: int) -> SpillwayControl:
     """Both legs' stop-log crests in effect at minute ``k``."""
-    return SpillwayControl(*(float(x) for x in d.control_elev_abs[k]))
+    p, a, blocked = d.control_elev_abs[k]
+    return SpillwayControl(float(p), float(a), bool(blocked))
 
 
 def _nan(values: list[float | None]) -> np.ndarray:
@@ -160,10 +161,18 @@ def load(art: Artifact, cfg, minute_dir: str | None) -> StudyData:
         raise ValueError(f"the continuous archive can't be replayed to {as_of.isoformat()}")
     times = [start + timedelta(minutes=k) for k in range(n)]
 
-    logs = minute_grid(rows.get(cfg.stop_log_helper, []), end, n) if cfg.stop_log_helper else [None] * n
-    control = np.array([art.spillway_control(
-        recorded_stop_log_count(art, None if c is None else int(c), t))
-        for c, t in zip(logs, times)])
+    def grid(entity, boolean=False):
+        if not entity:
+            return [None] * n
+        r = rows.get(entity, [])
+        return minute_grid(bool_rows(r) if boolean else r, end, n)
+
+    logs, aux = grid(cfg.stop_log_helper), grid(getattr(cfg, "aux_stop_log_helper", None))
+    blocked = grid(getattr(cfg, "main_blocked_helper", None), boolean=True)
+    control = np.array([tuple(art.spillway_control(recorded_stop_logs(
+        art, None if c is None else int(c), t, None if a is None else int(a),
+        None if b is None else bool(b))))
+        for c, a, b, t in zip(logs, aux, blocked, times)], dtype=float)
     return StudyData(start, raw, smoothed, truth, rain_states, hourly_rain, replay[1], as_of, control, art)
 
 

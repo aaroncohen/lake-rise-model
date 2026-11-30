@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lake_rise.api import create_app
+from lake_rise.artifact import StopLogSetting
 from lake_rise.bundle import InputBundle
 from lake_rise.sources.live_ha import HAConfig, LiveConditions
 
@@ -138,7 +139,7 @@ def test_presets_listed(client):
 
 def test_simulate_step6_preset_peaks_near_anchor(client, art):
     r = client.post("/simulate", json={
-        "current_elevation_abs_ft": 338.8, "stop_log_count": 0,
+        "current_elevation_abs_ft": 338.8, "main_logs": 2, "aux_logs": 0,
         "initial_sm_in": art.hspf.LZSN_in, "month": 1, "band": True,   # saturated
         "storm": {"preset": "step6_design", "horizon_h": 72},
     })
@@ -150,7 +151,7 @@ def test_simulate_step6_preset_peaks_near_anchor(client, art):
 
 def test_simulate_custom_storm(client):
     r = client.post("/simulate", json={
-        "current_elevation_abs_ft": 339.675, "stop_log_count": 3, "month": 7,
+        "current_elevation_abs_ft": 339.675, "main_logs": 4, "aux_logs": 3, "month": 7,
         "storm": {"rate_in_per_hr": 0.2, "duration_h": 12, "horizon_h": 48},
     })
     assert r.status_code == 200
@@ -164,7 +165,7 @@ def test_simulate_custom_storm(client):
 
 
 def test_simulate_storm_offset_shifts_rain_and_lowers_confidence(client):
-    base = {"current_elevation_abs_ft": 339.675, "stop_log_count": 3, "month": 1, "band": True}
+    base = {"current_elevation_abs_ft": 339.675, "main_logs": 4, "aux_logs": 3, "month": 1, "band": True}
     now = client.post("/simulate", json={**base,
         "storm": {"preset": "moderate_storm", "start_offset_h": 0, "horizon_h": 72}}).json()["rainfall"]
     later = client.post("/simulate", json={**base,
@@ -182,7 +183,7 @@ def test_simulate_storm_offset_shifts_rain_and_lowers_confidence(client):
 
 
 def test_overtopping_risk_smooth_and_leans_wet_when_uncertain(client):
-    base = {"current_elevation_abs_ft": 340.0, "stop_log_count": 3, "month": 1,
+    base = {"current_elevation_abs_ft": 340.0, "main_logs": 4, "aux_logs": 3, "month": 1,
             "initial_sm_in": 4.5, "band": True}
     near = client.post("/simulate", json={**base,
         "storm": {"preset": "moderate_storm", "start_offset_h": 0, "horizon_h": 168}}).json()
@@ -214,12 +215,42 @@ def test_simulate_historical_storm(client):
     cat = client.get("/historical").json()
     worst = cat[0]                                            # Seattle RG12 2007, 7.56 in / 72 h
     r = client.post("/simulate", json={
-        "current_elevation_abs_ft": 339.675, "stop_log_count": 3, "month": 1,
+        "current_elevation_abs_ft": 339.675, "main_logs": 4, "aux_logs": 3, "month": 1,
         "initial_sm_in": 4.5, "band": True,
         "storm": {"historical_id": worst["id"], "horizon_h": 72}}).json()
     # the median rainfall driving it matches the catalog total for that storm
     assert abs(r["rainfall"]["total_in"] - worst["total_in"]) < 0.05
     assert len(r["scenarios"]) == 3
+
+
+def test_simulate_takes_each_spillways_logs_and_the_blocked_switch(client, art):
+    """No stop logs given: the month's seasonal default. Each spillway's count is set on its own
+    (clamped to the leg), and a blocked main makes the same storm peak higher."""
+    base = {"current_elevation_abs_ft": 339.4, "month": 1, "initial_sm_in": art.hspf.LZSN_in,
+            "storm": {"rate_in_per_hr": 0.15, "duration_h": 24, "horizon_h": 48}}
+
+    def run(**logs):
+        body = client.post("/simulate", json={**base, **logs}).json()
+        median = {s["name"]: s["peak_elevation"] for s in body["scenarios"]}["median"]
+        return body["input_summary"], median
+
+    summary, default_peak = run()
+    assert summary["stop_logs"] == {"main": 2, "aux": 1, "main_blocked": False}   # January
+    summary, _ = run(month=7)
+    assert summary["stop_logs"] == {"main": 3, "aux": 2, "main_blocked": False}   # July
+    summary, same = run(main_logs=2, aux_logs=1)
+    assert same == default_peak
+    summary, _ = run(aux_logs=0)
+    assert summary["stop_logs"] == {"main": 2, "aux": 0, "main_blocked": False}
+    off = art.datum.sensor_to_absolute_offset_ft
+    assert round(summary["spillway_crests_ft"]["auxiliary"] - off, 3) == 0.573
+    summary, _ = run(main_logs=99, aux_logs=99)
+    assert summary["stop_logs"] == {"main": art.stop_logs.primary.max_count,
+                                    "aux": art.stop_logs.auxiliary.max_count, "main_blocked": False}
+    summary, blocked_peak = run(main_blocked=True)
+    assert summary["spillway_crests_ft"]["primary_blocked"] is True
+    assert blocked_peak > default_peak
+    assert client.post("/simulate", json={**base, "main_logs": -1}).status_code == 422
 
 
 def test_simulate_unknown_historical_400(client):
@@ -234,10 +265,20 @@ def test_config_exposes_seasonal_defaults(client, art):
     assert len(cfg["seasonal_sm_default_in"]) == 12
     # winter wetter than late summer
     assert cfg["seasonal_sm_default_in"]["1"] > cfg["seasonal_sm_default_in"]["8"]
-    # Where water first passes the logs, by count; plus the seasonal counts the page defaults to.
-    summer = cfg["stop_log_summer_count"]
-    assert cfg["control_elev_ft"][str(summer)] == art.spill_start_elev(summer)
-    assert (summer, cfg["stop_log_winter_count"]) == (2, 1)
+    # Each spillway's crest by its own count; plus the seasonal settings the page defaults to.
+    summer, winter = cfg["stop_logs_summer"], cfg["stop_logs_winter"]
+    assert (summer, winter) == ({"main": 3, "aux": 2, "main_blocked": False},
+                                {"main": 2, "aux": 1, "main_blocked": False})
+    control = art.spillway_control(StopLogSetting(summer["main"], summer["aux"]))
+    assert cfg["main_crest_elev_ft"][str(summer["main"])] == control.primary_ft
+    assert cfg["aux_crest_elev_ft"][str(summer["aux"])] == control.auxiliary_ft
+    assert cfg["stop_logs_max"] == {"main": art.stop_logs.primary.max_count,
+                                    "aux": art.stop_logs.auxiliary.max_count}
+    assert len(cfg["main_crest_elev_ft"]) == cfg["stop_logs_max"]["main"] + 1
+    assert len(cfg["aux_crest_elev_ft"]) == cfg["stop_logs_max"]["aux"] + 1
+    off = art.datum.sensor_to_absolute_offset_ft
+    assert round(cfg["main_crest_elev_ft"]["0"] - off, 3) == 0.397     # the mortared board only
+    assert round(cfg["aux_crest_elev_ft"]["0"] - off, 3) == 0.573      # the aux's bare sill
 
 
 def test_simulate_unknown_preset_400(client):
@@ -249,7 +290,7 @@ def test_simulate_unknown_preset_400(client):
 def test_simulate_response_has_factors(client):
     """The /simulate response includes a factors dict with the expected top-level keys."""
     r = client.post("/simulate", json={
-        "current_elevation_abs_ft": 339.5, "stop_log_count": 3, "month": 4,
+        "current_elevation_abs_ft": 339.5, "main_logs": 4, "aux_logs": 3, "month": 4,
         "initial_sm_in": 3.0,
         "storm": {"rate_in_per_hr": 0.2, "duration_h": 6, "horizon_h": 24},
     })
@@ -309,7 +350,7 @@ def _make_fake_conditions(art) -> LiveConditions:
     trailing = older + recent
     return LiveConditions(
         reading_ft=1.80,
-        stop_log_count=3,
+        stop_logs=StopLogSetting(4, 3),
         as_of=now.isoformat(),
         rate_in_per_hr=0.0,
         today_in=0.0,
@@ -365,7 +406,7 @@ class _FakeShared:
         return InputBundle(
             as_of=c.as_of,
             current_elevation_abs_ft=c.reading_ft + self._art.datum.sensor_to_absolute_offset_ft,
-            stop_log_count=c.stop_log_count,
+            stop_logs=c.stop_logs,
             trailing_rainfall_in=c.trailing_rainfall_in,
             forecast_scenarios=synthesize_scenarios(
                 self._art, series, month=datetime.fromisoformat(c.as_of).month,
@@ -441,7 +482,7 @@ def test_live_predict_returns_current_past(monkeypatch, art):
 
     current = body["current"]
     assert "current_elevation_abs_ft" in current
-    assert "stop_log_count" in current
+    assert current["stop_logs"] == {"main": 4, "aux": 3, "main_blocked": False}
     assert "rain_rate_in_per_hr" in current
     assert "rain_today_in" in current
     assert "rain_week_in" in current
@@ -501,7 +542,7 @@ def test_backtest_returns_predicted_actual(monkeypatch, art):
             "peak_within_target": True,
             "timing_within_target": True,
         },
-        "stop_log_count": 3,
+        "stop_logs": {"main": 4, "aux": 3, "main_blocked": False},
         "data_fresh": True,
     }
 
@@ -509,7 +550,7 @@ def test_backtest_returns_predicted_actual(monkeypatch, art):
         def __init__(self, art, cfg):
             pass
 
-        def fetch_backtest(self, hours_back: int, stop_log_count: int | None = None) -> dict:
+        def fetch_backtest(self, hours_back: int, stop_logs=None) -> dict:
             return known_result
 
     monkeypatch.setattr("lake_rise.api.ha_config_from_env",
@@ -535,7 +576,7 @@ def test_backtest_clamps_hours(monkeypatch, art):
         def __init__(self, art, cfg):
             pass
 
-        def fetch_backtest(self, hours_back: int, stop_log_count: int | None = None) -> dict:
+        def fetch_backtest(self, hours_back: int, stop_logs=None) -> dict:
             received["hours_back"] = hours_back
             return {
                 "t0": "2026-04-01T00:00:00+00:00",
@@ -546,7 +587,7 @@ def test_backtest_clamps_hours(monkeypatch, art):
                 "rainfall_in": [],
                 "rain_total_in": 0.0,
                 "metrics": {},
-                "stop_log_count": 0,
+                "stop_logs": {"main": 2, "aux": 0, "main_blocked": False},
                 "data_fresh": True,
             }
 
@@ -569,21 +610,59 @@ def test_backtest_clamps_hours(monkeypatch, art):
     assert received["hours_back"] == 48
 
 
+def test_backtest_overrides_start_from_the_live_setting(monkeypatch, art):
+    """A per-spillway override is applied to the helpers' current setting (each field on its
+    own, clamped); no override leaves the source to read the helpers itself."""
+    received = []
+
+    class _FakeSource:
+        def __init__(self, art, cfg):
+            pass
+
+        def current_stop_logs(self, now):
+            return StopLogSetting(3, 2)
+
+        def fetch_backtest(self, hours_back: int, stop_logs=None) -> dict:
+            received.append(stop_logs)
+            return {"stop_logs": (stop_logs or StopLogSetting(3, 2)).as_dict()}
+
+    monkeypatch.setattr("lake_rise.api.ha_config_from_env",
+                        lambda: HAConfig(base_url="http://test", token="x"))
+    monkeypatch.setattr("lake_rise.api.LiveHASource", _FakeSource)
+    tc = TestClient(create_app(art))
+    tc.post("/backtest", json={"hours_back": 24})
+    tc.post("/backtest", json={"hours_back": 24, "aux_logs": 0})
+    tc.post("/backtest", json={"hours_back": 24, "main_blocked": True, "main_logs": 9})
+    assert received == [None, StopLogSetting(3, 0),
+                        StopLogSetting(art.stop_logs.primary.max_count, 2, True)]
+
+
 def test_config_exposes_backtest_max_hours(client):
     cfg = client.get("/config").json()
     assert "backtest_max_hours" in cfg
     assert cfg["backtest_max_hours"] == 240
 
 
-def test_live_predict_stop_log_override(monkeypatch, art):
-    """An explicit stop_log_count overrides the live/seasonal default (3 in the fake)."""
+@pytest.mark.parametrize("storm", [None, {"preset": "moderate_storm", "horizon_h": 72}])
+def test_live_predict_stop_log_override(monkeypatch, art, storm):
+    """Each spillway's count and the blocked switch override the live setting (main 4 / aux 3 in
+    the fake) on their own, clamped to the leg, on the shared and the what-if path alike."""
     monkeypatch.setattr("lake_rise.api.ha_config_from_env",
                         lambda: HAConfig(base_url="http://test", token="x"))
     monkeypatch.setattr("lake_rise.api.LiveHASource", _FakeSource)
     monkeypatch.setattr("lake_rise.api.live_source", _FakeShared)
     tc = TestClient(create_app(art))
-    assert tc.post("/live/predict", json={}).json()["current"]["stop_log_count"] == 3
-    assert tc.post("/live/predict", json={"stop_log_count": 0}).json()["current"]["stop_log_count"] == 0
+
+    def current(**req):
+        body = {**req, **({"storm": storm} if storm else {})}
+        return tc.post("/live/predict", json=body).json()["current"]["stop_logs"]
+
+    assert current() == {"main": 4, "aux": 3, "main_blocked": False}
+    assert current(aux_logs=0) == {"main": 4, "aux": 0, "main_blocked": False}
+    assert current(main_logs=2, aux_logs=1) == {"main": 2, "aux": 1, "main_blocked": False}
+    assert current(main_blocked=True) == {"main": 4, "aux": 3, "main_blocked": True}
+    assert current(main_logs=99) == {"main": art.stop_logs.primary.max_count, "aux": 3,
+                                     "main_blocked": False}
 
 
 def test_live_predict_what_if_override(monkeypatch, art):
@@ -979,11 +1058,12 @@ def test_no_forecast_merge_takes_the_advice_of_a_newly_observed_eap_level(field)
     assert [a["id"] for a in body["actions"]][:1] == ["pull_logs"]
 
 
-def test_no_forecast_merge_drops_stop_log_options_for_another_count(field):
+@pytest.mark.parametrize("other", [StopLogSetting(2, 1), StopLogSetting(3, 2, main_blocked=True)])
+def test_no_forecast_merge_drops_stop_log_options_for_another_count(field, other):
     good = field.get().json()
-    assert good["stop_logs"]["logs_in"] == 2
+    assert (good["stop_logs"]["main"], good["stop_logs"]["aux"]) == (3, 2)
     field.advance(121)
-    field.source.bundle = _no_forecast_bundle(339.625).model_copy(update={"stop_log_count": 1})
+    field.source.bundle = _no_forecast_bundle(339.625).model_copy(update={"stop_logs": other})
     body = field.get().json()
     assert body["unavailable"] == "No new forecast"
     assert body["stop_logs"] is None
@@ -1006,14 +1086,15 @@ def test_no_forecast_merge_keeps_live_data_rows_current(field, monkeypatch):
     good = field.get().json()["details"]
     field.advance(121)
     field.source.bundle = _no_forecast_bundle(339.625).model_copy(update={
-        "trailing_rainfall_in": [0.05] * 24, "stop_log_count": 1,
-        "stop_log_count_is_default": not good["stop_log_default"], "initial_sm_in": 0.0})
+        "trailing_rainfall_in": [0.05] * 24, "stop_logs": StopLogSetting(2, 1, True),
+        "stop_logs_is_default": not good["stop_logs_default"], "initial_sm_in": 0.0})
     monkeypatch.setattr(field.source, "gauge_age_minutes", lambda self, now: 9, raising=False)
     d = field.get().json()["details"]
     assert d["gauge_age_min"] == 9
     assert d["rain_gauge_24h_in"] == 1.2 != good["rain_gauge_24h_in"]
-    assert d["stop_log_count"] == 1 != good["stop_log_count"]
-    assert d["stop_log_default"] is not good["stop_log_default"]
+    assert d["stop_logs_label"] == "main 2 · aux 1 · main blocked" != good["stop_logs_label"]
+    assert d["main_blocked"] is True and good["main_blocked"] is False
+    assert d["stop_logs_default"] is not good["stop_logs_default"]
     assert d["soil_pct"] != good["soil_pct"]
     for k in ("factors", "net_ft", "factors_window", "factors_until", "rain_days", "cases", "rain_source",
               "agreement_pct", "agreement_label", "agreement_tol_ft"):
@@ -1066,18 +1147,36 @@ def test_an_empty_forecast_marks_a_level_the_lake_has_just_crossed_reached(field
 # --- /field: change against the log, stop-log options ------------------------------
 
 def _wet_bundle():
-    """Heavy rain on a 2-log (summer normal) lake: levels are in play, so the view is not 'normal'."""
+    """Heavy rain on a summer-normal (main 3 / aux 2) lake: levels are in play, so the view is not 'normal'."""
     from test_ensemble_rain import _bundle, _storm
     return _bundle([_storm(1.0 + 0.2 * j) for j in range(50)]).model_copy(
         update={"current_elevation_abs_ft": 341.0})
 
 
-def test_field_includes_stop_log_options_when_pulling_changes_a_percentage(field):
+def test_field_includes_stop_log_options_when_pulling_changes_a_percentage(field, art):
     field.source.bundle = _wet_bundle()
     body = field.get().json()
     stop_logs = body["stop_logs"]
-    assert stop_logs is not None and stop_logs["logs_in"] == 2
-    assert [o["logs_in"] for o in stop_logs["options"]] == [2, 1, 0]
+    assert stop_logs is not None and (stop_logs["main"], stop_logs["aux"]) == (3, 2)
+    current = StopLogSetting(3, 2)
+    assert [(o["main"], o["aux"]) for o in stop_logs["options"]] == [
+        (3, 2), *[(s.main, s.aux) for s in art.stop_logs.pull_options(current)]]
+    assert [(o["caption"], o["detail"]) for o in stop_logs["options"]] == [
+        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull", "1 main · 2 aux")]
+
+
+def test_field_options_follow_the_pull_sequence_from_an_off_sequence_setting(field, art):
+    field.source.bundle = _wet_bundle().model_copy(update={"stop_logs": StopLogSetting(3, 1)})
+    options = field.get().json()["stop_logs"]["options"]
+    assert [(o["main"], o["aux"]) for o in options] == [(3, 1), (2, 1), (2, 0)]
+    assert [o["detail"] for o in options] == ["main 3 · aux 1", "1 main", "1 main · 1 aux"]
+
+
+def test_field_shows_no_options_at_the_pull_sequences_floor(field):
+    field.source.bundle = _wet_bundle().model_copy(update={"stop_logs": StopLogSetting(2, 0)})
+    body = field.get().json()
+    assert body["stop_logs"] is None
+    assert "logs_out" in [a["id"] for a in body["actions"]]
 
 
 def test_field_includes_a_change_against_a_logged_record(field, art):
@@ -1096,7 +1195,7 @@ def test_field_includes_a_change_against_a_logged_record(field, art):
     off = art.datum.sensor_to_absolute_offset_ft
     forecast_log.append({
         "generated_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
-        "stop_log_count": field.source.bundle.stop_log_count,
+        "stop_logs": field.source.bundle.stop_logs.as_dict(),
         "rain_source": result.input_summary["rain_source"],
         "levels_pct": moved,
         "middle_peak_ft": first["cases"]["middle"] + off,
@@ -1116,7 +1215,7 @@ def test_field_shows_the_change_at_55_past_against_the_hour_before(field, art):
     bundle = field.source.bundle = _wet_bundle()
     result = predict(bundle, art)
     now = datetime.now(timezone.utc)
-    record = {"stop_log_count": bundle.stop_log_count,
+    record = {"stop_logs": bundle.stop_logs.as_dict(),
               "rain_source": result.input_summary["rain_source"],
               "middle_peak_ft": next(s for s in result.scenarios if s.name == "median").peak_elevation}
     forecast_log.append({**record, "generated_at": (now - timedelta(minutes=115)).isoformat(),

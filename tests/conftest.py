@@ -4,6 +4,7 @@ import pytest
 
 import lake_rise.settings as settings
 from lake_rise.artifact import load_artifact
+from lake_rise.artifact import StopLogSetting
 
 
 @pytest.fixture
@@ -104,7 +105,7 @@ def make_bundle():
             series[3] = total_in  # one wet hour
         scn = [ScenarioRain(name=n, hourly_in=series) for n in ("low", "median", "high")]
         return InputBundle(as_of=start, current_elevation_abs_ft=339.0,
-                           stop_log_count=3, forecast_scenarios=scn)
+                           stop_logs=StopLogSetting(4, 3), forecast_scenarios=scn)
 
     return build
 

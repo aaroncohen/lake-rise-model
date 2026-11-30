@@ -8,7 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from ..artifact import Artifact
+from ..artifact import Artifact, StopLogSetting
 from ..bundle import InputBundle
 from ..scenarios import ensemble_members, synthesize_scenarios
 
@@ -20,8 +20,8 @@ class Snapshot(BaseModel):
 
     as_of: str
     lake_depth_reading_ft: float
-    stop_log_count: int = Field(3, ge=0, le=3)
-    stop_log_count_is_default: bool = False   # the seasonal default, not the helper's value
+    stop_logs: StopLogSetting = StopLogSetting(2, 1)
+    stop_logs_is_default: bool = False   # the seasonal default, not the helpers' values
     trailing_rainfall_in: list[float] = Field(default_factory=list)
     rainfall_has_gaps: bool = False
     forecast_point_in: list[float] = Field(default_factory=list)
@@ -58,8 +58,8 @@ def bundle_from_snapshot(art: Artifact, snap: Snapshot | dict) -> InputBundle:
     return InputBundle(
         as_of=snap.as_of,
         current_elevation_abs_ft=abs_elev,
-        stop_log_count=snap.stop_log_count,
-        stop_log_count_is_default=snap.stop_log_count_is_default,
+        stop_logs=snap.stop_logs,
+        stop_logs_is_default=snap.stop_logs_is_default,
         trailing_rainfall_in=snap.trailing_rainfall_in,
         forecast_scenarios=scenarios,
         ensemble_members=members,

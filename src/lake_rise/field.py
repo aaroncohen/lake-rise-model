@@ -16,7 +16,7 @@ from .alerting.eap import (BRIDGE_CLOSURE, EAP_LEVELS, EMERGENCY_LEVEL_1, EMERGE
                            EMERGENCY_LEVEL_3, active_eap_rank, eap_level)
 from .alerting.render import preventative_actions
 from .alerting.rules import AlertDecision
-from .artifact import Artifact
+from .artifact import Artifact, StopLogSetting
 from .bundle import InputBundle
 from .observed import GaugeObservation
 from .predict import PredictionResult, scenario_rain
@@ -93,7 +93,11 @@ class FieldNextLevel(BaseModel):
 
 
 class FieldStopLogOption(BaseModel):
-    logs_in: int
+    main: int
+    aux: int
+    label: str                       # the setting: "main 2 · aux 0"
+    caption: str                     # "Leave" (the current setting) or "Pull"
+    detail: str                      # under the caption: the setting when leaving, else what comes out ("1 main · 1 aux")
     dry_ft: float
     middle_ft: float
     wet_ft: float
@@ -101,9 +105,12 @@ class FieldStopLogOption(BaseModel):
 
 
 class FieldStopLogs(BaseModel):
-    logs_in: int
+    main: int
+    aux: int
+    main_blocked: bool
+    label: str                       # "main 2 · aux 1"
     is_default: bool
-    options: list[FieldStopLogOption]   # [0] is "leave them" (current count), then fewer
+    options: list[FieldStopLogOption]   # [0] is "leave them" (current setting), then fewer
 
 
 class FieldFactor(BaseModel):
@@ -139,8 +146,9 @@ class FieldDetails(BaseModel):
     # then the last valid level); None while the reading is valid or once lake.problem flags it.
     surface_age_min: int | None = None
     rain_gauge_24h_in: float
-    stop_log_count: int
-    stop_log_default: bool
+    stop_logs_label: str             # "main 2 · aux 1" (+ " · main blocked")
+    stop_logs_default: bool
+    main_blocked: bool
     rain_source: Literal["ensemble", "point_forecast"] | None   # None iff no_forecast
     agreement_pct: int | None
     agreement_label: str | None      # "High" | "Medium" | "Low"
@@ -274,7 +282,8 @@ def _details(result: PredictionResult, bundle: InputBundle, art: Artifact, *, fo
         factors=factors, net_ft=net_ft, factors_window=window, factors_until=until, rain_days=rain_days,
         cases=case_times, gauge_age_min=gauge_age_min, surface_age_min=surface_age_min,
         rain_gauge_24h_in=round(sum(bundle.trailing_rainfall_in[-_TRAILING_RAIN_HOURS:]), 2),
-        stop_log_count=bundle.stop_log_count, stop_log_default=bundle.stop_log_count_is_default,
+        stop_logs_label=bundle.stop_logs.label(), stop_logs_default=bundle.stop_logs_is_default,
+        main_blocked=bundle.stop_logs.main_blocked,
         rain_source=rain_source, agreement_pct=result.ensemble_agreement_pct,
         agreement_label=agreement_label, agreement_tol_ft=agreement_tol,
         soil_pct=min(100, round(100 * result.state_sm_in / art.hspf.LZSN_in)))
@@ -285,12 +294,12 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
               trend_ft_per_h: float | None, gauge_problem: str | None,
               computed_at: datetime, previous: dict | None = None,
               trend_was_ft_per_h: float | None = None,
-              options: list[tuple[int, PredictionResult]] = (),
+              options: list[tuple[StopLogSetting, PredictionResult]] = (),
               gauge_age_min: int | None = None,
               surface_age_min: int | None = None,
               rain_rate_in_per_h: float | None = None) -> FieldSummary:
     """``previous`` is the forecast-log record from ``forecast_log.previous``; ``options`` are
-    ``(logs_in, prediction)`` for each stop-log count below the current one."""
+    ``(setting, prediction)`` for each setting below the current one (``StopLogs.pull_options``)."""
     off = art.datum.sensor_to_absolute_offset_ft
 
     def stick(abs_ft: float) -> float:
@@ -384,7 +393,7 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
     if (previous is not None and cases is not None and not normal
             and not _same_or_later(previous, bundle)
             and previous.get("levels_pct") is not None
-            and previous.get("stop_log_count") == bundle.stop_log_count
+            and previous.get("stop_logs") == bundle.stop_logs.as_dict()
             and previous.get("rain_source") == result.input_summary.get("rain_source")):
         was_ft = stick(previous["middle_peak_ft"])
         moved = _moved(cases["middle"], was_ft)
@@ -412,8 +421,8 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
     actions: list[FieldAction] = []
     if eap_active or reachable or overtop_pct >= _ACTIONS_OVERTOP_PCT:
         actions = [FieldAction(id=i, short=short) for i, _, short in preventative_actions(
-            stop_logs=bundle.stop_log_count, eap_active=eap_active, eap_likely=eap_likely,
-            p_crest_pct=overtop_pct)]
+            stop_logs=bundle.stop_logs, floor=art.stop_logs.floor(), eap_active=eap_active,
+            eap_likely=eap_likely, p_crest_pct=overtop_pct)]
     next_level = None
     if reachable:
         lv = reachable[0]
@@ -424,16 +433,26 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
 
     stop_logs = None
     if cases is not None and options and not normal:   # a quiet day shows no stop-log options
-        def option(k: int, r: PredictionResult) -> FieldStopLogOption:
+        cur = bundle.stop_logs
+
+        def option(s: StopLogSetting, r: PredictionResult) -> FieldStopLogOption:
             c = case_peaks(r)
-            return FieldStopLogOption(logs_in=k, dry_ft=c["dry"], middle_ft=c["middle"],
+            label = s._replace(main_blocked=False).label()
+            if (s.main, s.aux) == (cur.main, cur.aux):
+                caption, detail = "Leave", label
+            else:
+                pulled = [f"{n} {leg}" for n, leg in ((cur.main - s.main, "main"), (cur.aux - s.aux, "aux")) if n > 0]
+                caption, detail = "Pull", " · ".join(pulled)
+            return FieldStopLogOption(main=s.main, aux=s.aux, label=label, caption=caption,
+                                      detail=detail, dry_ft=c["dry"], middle_ft=c["middle"],
                                       wet_ft=c["wet"], pct=level_pcts(r, bundle, art))
 
-        stop_options = [option(k, r) for k, r in [(bundle.stop_log_count, result), *options]]
+        stop_options = [option(s, r) for s, r in [(cur, result), *options]]
         if any(o.pct != pcts or abs(_moved(o.middle_ft, cases["middle"])) >= _MIDDLE_MOVE_FT
                for o in stop_options[1:]):
-            stop_logs = FieldStopLogs(logs_in=bundle.stop_log_count,
-                                      is_default=bundle.stop_log_count_is_default,
+            stop_logs = FieldStopLogs(main=cur.main, aux=cur.aux, main_blocked=cur.main_blocked,
+                                      label=cur._replace(main_blocked=False).label(),
+                                      is_default=bundle.stop_logs_is_default,
                                       options=stop_options)
 
     return FieldSummary(

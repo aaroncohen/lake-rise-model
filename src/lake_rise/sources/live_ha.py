@@ -18,8 +18,10 @@ import httpx
 from .. import backtest, qpf_archive
 from ..artifact import Artifact
 from ..bundle import InputBundle, SpinupState
-from ..geometry import control_elev_for_stop_logs, default_stop_log_count
+from ..artifact import StopLogSetting
+from ..geometry import control_elev_for_stop_logs, default_stop_logs
 from ..hourly import (
+    bool_rows,
     floor_hour,
     hour_grid,
     parse_ha_rows,
@@ -87,7 +89,7 @@ def _number(state: str) -> float | None:
 
 
 def _latest_change(rows: list[tuple[datetime, str]]) -> datetime | None:
-    """When the stop-log helper last changed value in ``rows`` (its history; the first row is
+    """When a stop-log helper last changed value in ``rows`` (its history; the first row is
     the value held at the window start). Non-numeric rows (an HA restart's ``unavailable``)
     are not changes."""
     last, prev = None, None
@@ -123,9 +125,14 @@ class HAConfig:
     # 60-min total that double-counts bursts (2026-11-04 calibration-log entry).
     rain_sensor: str = "sensor.gw3000b_daily_rain_piezo"
     forecast_entity: str = "weather.47_77849_122_10882"   # Apple WeatherKit (preferred)
-    # Operator-set board count (input_number, 0..max boards); the date-based seasonal default
-    # is the fallback when it's missing, unavailable or out of range. None = always the default.
+    # Operator-set stop logs. ``stop_log_helper`` is the MAIN spillway's count (input_number;
+    # its history is read for its era, ``StopLogs.setting_from_record``); the date-based seasonal
+    # default is the fallback when it's missing, unavailable or out of range (None = always the
+    # default). ``aux_stop_log_helper`` is the aux spillway's count (missing: the aux normally
+    # paired with the main). ``main_blocked_helper`` (input_boolean) marks the main blocked.
     stop_log_helper: str | None = "input_number.crystal_lake_stop_logs"
+    aux_stop_log_helper: str | None = "input_number.crystal_lake_aux_stop_logs"
+    main_blocked_helper: str | None = "input_boolean.crystal_lake_main_spillway_blocked"
     trailing_days: int = 10
     horizon_hours: int = 72
     # Gauge considered stale if lake_fresh_sensor hasn't reported within this many minutes.
@@ -161,7 +168,7 @@ class HAConfig:
 class LiveConditions:
     """Fully assembled current conditions, ready for bundle construction or direct API response."""
     reading_ft: float               # raw lake depth sensor reading
-    stop_log_count: int
+    stop_logs: StopLogSetting
     as_of: str                      # ISO timestamp
     rate_in_per_hr: float           # instantaneous rain rate
     today_in: float                 # daily accumulator
@@ -504,20 +511,42 @@ class LiveHASource:
         return ([0.0 if r is None else r for r in hourly], gaps >= RAIN_GAP_DEGRADED_HOURS,
                 sum(r or 0.0 for r in raw))
 
-    def _stop_log_count(self, now: datetime) -> int:
-        return self._stop_log_count_source(now)[0]
+    def current_stop_logs(self, now: datetime) -> StopLogSetting:
+        return self._stop_logs_source(now)[0]
 
-    def _stop_log_count_source(self, now: datetime) -> tuple[int, bool]:
-        """(count, is_default): ``is_default`` is True when the helper could not supply it."""
-        if self.cfg.stop_log_helper:
-            try:
-                st = self._get_state(self.cfg.stop_log_helper)["state"]
-                count = int(round(float(st)))
-                if 0 <= count <= self.art.stop_logs.max_count:
-                    return count, False     # in logs (stop_logs.board_counts_before)
-            except (KeyError, ValueError, httpx.HTTPError):
-                pass  # fall back to the date-based default (also for an out-of-range value)
-        return default_stop_log_count(self.art.stop_logs, now.month, now.day), True
+    def _helper_count(self, entity: str | None, top: int) -> int | None:
+        """An input_number helper's value as a count in 0..``top``, else None."""
+        if not entity:
+            return None
+        try:
+            count = int(round(float(self._get_state(entity)["state"])))
+        except (KeyError, ValueError, TypeError, httpx.HTTPError):
+            return None
+        return count if 0 <= count <= top else None
+
+    def _helper_on(self, entity: str | None) -> bool | None:
+        """An input_boolean helper's state (True/False), else None (missing or unavailable)."""
+        if not entity:
+            return None
+        try:
+            state = str(self._get_state(entity)["state"]).lower()
+        except (KeyError, httpx.HTTPError):
+            return None
+        return True if state == "on" else False if state == "off" else None
+
+    def _stop_logs_source(self, now: datetime) -> tuple[StopLogSetting, bool]:
+        """(setting, is_default): ``is_default`` is True when the main helper could not supply
+        a count (the seasonal default stands). The helpers are read for their era, like their
+        history (``StopLogs.setting_from_record``)."""
+        sl = self.art.stop_logs
+        top = max(sl.primary.max_count, max(int(k) for k in sl.legacy_eap_counts) + 1)
+        main = self._helper_count(self.cfg.stop_log_helper, top)
+        aux = self._helper_count(self.cfg.aux_stop_log_helper, sl.auxiliary.max_count)
+        blocked = self._helper_on(self.cfg.main_blocked_helper)
+        setting = sl.setting_from_record(main, aux, blocked, now)
+        if setting is None:
+            return default_stop_logs(sl, now.month, now.day)._replace(main_blocked=bool(blocked)), True
+        return setting, False
 
     def fetch_snapshot(self, lake_reading_ft: float | None = None) -> Snapshot:
         now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -554,12 +583,12 @@ class LiveHASource:
         point = [float(f.get("precipitation") or 0.0) for f in fc]
         pop = [float(f.get("precipitation_probability") or 0.0) / 100.0 for f in fc]
 
-        stop_log_count, stop_log_is_default = self._stop_log_count_source(now)
+        stop_logs, stop_logs_is_default = self._stop_logs_source(now)
         return Snapshot(
             as_of=as_of.isoformat(),
             lake_depth_reading_ft=reading,
-            stop_log_count=stop_log_count,
-            stop_log_count_is_default=stop_log_is_default,
+            stop_logs=stop_logs,
+            stop_logs_is_default=stop_logs_is_default,
             trailing_rainfall_in=trailing,
             rainfall_has_gaps=has_gaps,
             forecast_point_in=point,
@@ -653,7 +682,7 @@ class LiveHASource:
 
         return LiveConditions(
             reading_ft=reading,
-            stop_log_count=self._stop_log_count(now),
+            stop_logs=self.current_stop_logs(now),
             as_of=as_of.isoformat(),
             rate_in_per_hr=rate_in_per_hr,
             today_in=today_in,
@@ -703,13 +732,16 @@ class LiveHASource:
         f = self.art.lake_filter
         hour = floor_hour(now)
         start = hour - timedelta(hours=f.history_hours)   # on the hour: the rain's baseline row
-        entities = [self.cfg.lake_raw_sensor, self.cfg.rain_sensor]
-        if self.cfg.stop_log_helper:
-            entities.append(self.cfg.stop_log_helper)
+        helpers = [h for h in (self.cfg.stop_log_helper, self.cfg.aux_stop_log_helper,
+                               self.cfg.main_blocked_helper) if h]
+        entities = [self.cfg.lake_raw_sensor, self.cfg.rain_sensor, *helpers]
         hist = self.minute_history(entities, start, now)
         full = f.history_hours * 60
         minutes = full
-        cut = _latest_change(hist.get(self.cfg.stop_log_helper, [])) if self.cfg.stop_log_helper else None
+        changes = [_latest_change(bool_rows(hist.get(h, [])) if h == self.cfg.main_blocked_helper
+                                  else hist.get(h, [])) for h in helpers]
+        changes = [c for c in changes if c is not None]
+        cut = max(changes) if changes else None
         if cut is not None:
             after = int((now.replace(second=0) - cut).total_seconds() // 60) + 1
             minutes = max(0, min(minutes, after))
@@ -725,7 +757,7 @@ class LiveHASource:
             self.art, minute_grid(hist[self.cfg.lake_raw_sensor], now, minutes),
             rain_by_minute(hourly, partial, now, full),
             inflow_cfs_by_minute=inflow_by_minute(self._replay_inflows, bundle.as_of, now, minutes),
-            control_elev_abs=control_elev_for_stop_logs(self.art, bundle.stop_log_count),
+            control_elev_abs=control_elev_for_stop_logs(self.art, bundle.stop_logs),
             month=bundle.as_of.month)
 
     def with_archive_spinup(self, bundle: InputBundle, recent_rain: list[float]) -> InputBundle:
@@ -781,7 +813,7 @@ class LiveHASource:
             return None
         return None if a is None or b is None else round(a - b, 3)
 
-    def _backtest_inputs(self, hours_back: int, stop_log_count: int | None = None) -> dict:
+    def _backtest_inputs(self, hours_back: int, stop_logs: StopLogSetting | None = None) -> dict:
         """Pull the real observations a backtest needs over the past ``hours_back`` hours:
         trailing+forward rain, the observed hourly gauge, the T0 anchor window, and the
         control elevation. Shared by ``fetch_backtest`` (which scores immediately) and
@@ -813,10 +845,14 @@ class LiveHASource:
         raw_lake = self._get_history(self.cfg.lake_sensor, lake_start, now)
         level_by_hour = backtest.level_history_to_hourly(raw_lake, offset)
 
-        # --- stop logs: caller override, else seasonal default at T0 ----
-        count = (stop_log_count if stop_log_count is not None
-                 else default_stop_log_count(self.art.stop_logs, t0.month, t0.day))
-        control_elev = control_elev_for_stop_logs(self.art, count)
+        # --- stop logs: caller override, else the helpers now (a backtest window is days, and the
+        # main-blocked switch matters to it), falling back to the seasonal default at T0 ----
+        if stop_logs is None:
+            stop_logs, is_default = self._stop_logs_source(now)
+            if is_default:
+                stop_logs = default_stop_logs(self.art.stop_logs, t0.month, t0.day)._replace(
+                    main_blocked=stop_logs.main_blocked)
+        control_elev = control_elev_for_stop_logs(self.art, stop_logs)
 
         # --- data freshness: has the raw liveness sensor reported within the window? ---
         # Keyed off lake_fresh_sensor (not the rounded lake_sensor): the smoothed depth can
@@ -838,13 +874,13 @@ class LiveHASource:
         return {
             "rain_hourly": rain_hourly, "rain_start": rain_start, "level_by_hour": level_by_hour,
             "t0": t0, "now": now, "control_elev": control_elev,
-            "stop_log_count": count, "data_fresh": data_fresh, "rain_gap_hours": rain_gap_hours,
+            "stop_logs": stop_logs, "data_fresh": data_fresh, "rain_gap_hours": rain_gap_hours,
             "spinup_state": spinup_state, "lake_evap_in_per_day": lake_evap,
         }
 
-    def fetch_backtest(self, hours_back: int, stop_log_count: int | None = None) -> dict:
+    def fetch_backtest(self, hours_back: int, stop_logs: StopLogSetting | None = None) -> dict:
         """Pull real history and run a backtest over the past ``hours_back`` hours."""
-        inp = self._backtest_inputs(hours_back, stop_log_count)
+        inp = self._backtest_inputs(hours_back, stop_logs)
         sp = inp["spinup_state"]
         state0 = spinup_to_state(self.art, sp, 0.0) if sp is not None else None  # h <- gauge at T0
         result = backtest.run_backtest(
@@ -852,16 +888,16 @@ class LiveHASource:
             inp["t0"], inp["now"], inp["control_elev"], state0=state0,
             lake_evap_in_per_day=inp["lake_evap_in_per_day"],
         )
-        return {**result, "stop_log_count": inp["stop_log_count"], "data_fresh": inp["data_fresh"]}
+        return {**result, "stop_logs": inp["stop_logs"].as_dict(), "data_fresh": inp["data_fresh"]}
 
     def capture_storm(self, hours_back: int, label: str, notes: str = "",
-                      stop_log_count: int | None = None) -> "StormRecord":
+                      stop_logs: StopLogSetting | None = None) -> "StormRecord":
         """Freeze the past ``hours_back`` hours of real observations into a StormRecord for
         offline backtesting. Capture promptly after a storm, while the ~10-day raw
         HA history still covers the window."""
         from ..storm_record import StormRecord
 
-        inp = self._backtest_inputs(hours_back, stop_log_count)
+        inp = self._backtest_inputs(hours_back, stop_logs)
         if inp["rain_gap_hours"]:
             gap_note = f"{inp['rain_gap_hours']} h of rain unavailable (driven as 0.0)"
             notes = f"{notes}; {gap_note}" if notes else gap_note
@@ -871,8 +907,9 @@ class LiveHASource:
             rain_start=inp["rain_start"].isoformat(), rain_hourly=list(inp["rain_hourly"]),
             level_by_hour={k.isoformat(): round(v, 3) for k, v in inp["level_by_hour"].items()},
             t0=inp["t0"].isoformat(), now=inp["now"].isoformat(),
-            control_elev=inp["control_elev"].spill_start_ft, stop_log_count=inp["stop_log_count"],
-            stop_log_unit="logs", spinup_state=inp["spinup_state"], lake_evap_in_per_day=inp["lake_evap_in_per_day"],
+            control_elev=inp["control_elev"].spill_start_ft, stop_log_count=inp["stop_logs"].main,
+            aux_stop_log_count=inp["stop_logs"].aux, main_blocked=inp["stop_logs"].main_blocked,
+            stop_log_unit="per_spillway", spinup_state=inp["spinup_state"], lake_evap_in_per_day=inp["lake_evap_in_per_day"],
         )
 
     def continuous_samples(self, days: int | None = None) -> list:
@@ -909,16 +946,26 @@ class LiveHASource:
         level_list = level_hourly_gapaware(parsed_lake, offset, start, now)
         level_by_hour = dict(zip(hour_grid(start, now), level_list))
         samples = samples_from_backtest_inputs(rain_hourly, start, level_by_hour)
-        if self.cfg.stop_log_helper:
+        # Each stop-log helper's value held at the end of each hour, stored as recorded (read for
+        # its era later, ``geometry.recorded_stop_logs``). Optional context: never block the archive.
+        sl = self.art.stop_logs
+        top = max(sl.primary.max_count, max(int(k) for k in sl.legacy_eap_counts) + 1)
+        for entity, field, hi, boolean in (
+                (self.cfg.stop_log_helper, "stop_log_count", top, False),
+                (self.cfg.aux_stop_log_helper, "aux_stop_log_count", sl.auxiliary.max_count, False),
+                (self.cfg.main_blocked_helper, "main_blocked", 1, True)):
+            if not entity:
+                continue
             try:
-                parsed = parse_ha_states(self._get_history(self.cfg.stop_log_helper, start, now))
+                rows = self._get_history(entity, start, now)
             except httpx.HTTPError:
-                parsed = []         # the count is optional context; never block the archive
-            counts = dict(zip(hour_grid(start, now), held_value_hourly(parsed, start, now)))
+                rows = []
+            parsed = parse_ha_states(bool_rows(rows) if boolean else rows)
+            values = dict(zip(hour_grid(start, now), held_value_hourly(parsed, start, now)))
             for s in samples:
-                c = counts.get(datetime.fromisoformat(s.hour))
-                if c is not None and 0 <= round(c) <= self.art.stop_logs.max_count:
-                    s.stop_log_count = int(round(c))
+                c = values.get(datetime.fromisoformat(s.hour))
+                if c is not None and 0 <= round(c) <= hi:
+                    setattr(s, field, bool(round(c)) if boolean else int(round(c)))
         return samples
 
     def statistics_rain_samples(self, days: int) -> list:

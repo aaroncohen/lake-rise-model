@@ -60,6 +60,10 @@ def ha_config_from_env() -> HAConfig | None:
         cfg.forecast_entity = v
     if v := os.getenv("LAKE_RISE_STOPLOG_HELPER"):
         cfg.stop_log_helper = v
+    if v := os.getenv("LAKE_RISE_AUX_STOPLOG_HELPER"):
+        cfg.aux_stop_log_helper = v
+    if v := os.getenv("LAKE_RISE_MAIN_BLOCKED_HELPER"):
+        cfg.main_blocked_helper = v
     if v := os.getenv("LAKE_RISE_LAKE_FRESH_SENSOR"):
         cfg.lake_fresh_sensor = v
     if v := os.getenv("LAKE_RISE_LAKE_STALE_MINUTES"):

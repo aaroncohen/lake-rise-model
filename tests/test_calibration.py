@@ -6,7 +6,7 @@ import pytest
 
 from lake_rise.artifact import load_artifact
 from lake_rise.calibration import archive as A, signatures as S
-from lake_rise.geometry import control_elev_for_stop_logs, default_stop_log_count
+from lake_rise.geometry import control_elev_for_stop_logs, default_stop_logs
 from lake_rise.registry import load_registry
 from lake_rise.spillway import spillway_outflow_cfs
 
@@ -105,7 +105,7 @@ def test_archive_despike_keeps_the_fastest_real_rise(art):
 def _geometric_recession(art, start, k_true, days=14):
     """A rain-free record whose model-rating outflow Q declines at a known daily ratio k, by
     inverting the spillway rating to elevations. The extractor should recover k exactly."""
-    count = default_stop_log_count(art.stop_logs, start.month, start.day)
+    count = default_stop_logs(art.stop_logs, start.month, start.day)
     control = control_elev_for_stop_logs(art, count)
 
     def q_of_h(h):
@@ -223,7 +223,7 @@ def _cfg(tmp_path):
 
 def _self_truth_storm(art, label="s"):
     from lake_rise.geometry import control_elev_for_stop_logs
-    control = control_elev_for_stop_logs(art, art.stop_logs.summer_count)
+    control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
     rs = datetime(2026, 3, 1, tzinfo=timezone.utc)
     t0 = rs + timedelta(hours=24)
     now = t0 + timedelta(hours=24)
@@ -236,7 +236,7 @@ def _self_truth_storm(art, label="s"):
     return SR.StormRecord(label=label, captured_at=now.isoformat(), source="synthetic",
                           rain_start=rs.isoformat(), rain_hourly=rain, level_by_hour=truth,
                           t0=t0.isoformat(), now=now.isoformat(), control_elev=control.spill_start_ft,
-                          stop_log_count=art.stop_logs.summer_count, stop_log_unit="logs")
+                          stop_log_count=3, aux_stop_log_count=2, stop_log_unit="per_spillway")
 
 
 def test_train_approve_promote_revert(art, reg, tmp_path):

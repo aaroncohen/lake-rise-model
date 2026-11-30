@@ -2,7 +2,7 @@
   "_comment": "REAL Home Assistant snapshot (2026-06-08). QPF + PoP from Apple WeatherKit weather.47_77849_122_10882 (the operator's most-trusted forecast, after the on-site rain gauge). Lake reading from sensor.crystal_lake_depth_smoothed; trailing rainfall from sensor.gw3000b_hourly_rain_piezo. NOTE: Apple WeatherKit carries both hourly precipitation (in) and precipitation_probability; NWS exposes only PoP and met.no only precipitation, so Apple is the single best source.",
   "as_of": "2026-06-08T20:00:00+00:00",
   "lake_depth_reading_ft": 1.36,
-  "stop_log_count": 3,
+  "stop_logs": {"main": 3, "aux": 2},
   "trailing_rainfall_in": [
     0.0,
     0.0,

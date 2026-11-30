@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from ..artifact import Artifact
+from ..artifact import Artifact, StopLogSetting
 from ..bundle import InputBundle
 from ..predict import PredictionResult, scenario_rain
 from .config import AlertConfig, AlertLevel
@@ -64,9 +64,11 @@ class AlertDecision:
     forecast_elev_24h: float | None = None
     forecast_elev_24h_high: float | None = None
 
-    # Stop logs in the primary spillway right now (0-3). Drives whether pulling them is
-    # a real option to recommend; None when the caller didn't supply it.
-    stop_log_count: int | None = None
+    # The stop logs in both spillways right now. Drives whether pulling them is a real
+    # option to recommend; None when the caller didn't supply it.
+    stop_logs: StopLogSetting | None = None
+    # The lowest setting of the pull sequence (``StopLogs.floor``), for the alert's pull text.
+    stop_logs_floor: StopLogSetting | None = None
 
     # High-water mark of the just-ended alert episode, supplied by the orchestrator from
     # persisted state when rendering an ALL_CLEAR (the decision's own forward peak is low
@@ -213,7 +215,8 @@ def evaluate(
         test_active=test_active,
         forecast_elev_24h=forecast_elev_24h,
         forecast_elev_24h_high=forecast_elev_24h_high,
-        stop_log_count=bundle.stop_log_count,
+        stop_logs=bundle.stop_logs,
+        stop_logs_floor=art.stop_logs.floor(),
         confidence_text=confidence_text,
         active_threshold_label=active_label,
     )
