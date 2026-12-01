@@ -241,16 +241,16 @@ def _options(art, bundle):
 
 
 def test_change_shows_when_the_middle_moved_0_05_ft(art, cfg, spread):
-    previous = _record(art, spread, middle_peak_ft=2.82 + OFF)
+    previous = _record(art, spread, middle_peak_ft=3.07 + OFF)
     summary = _summary(art, spread, cfg, previous=previous)
-    assert summary.cases["middle"] == 2.87
-    assert summary.change.middle_was_ft == 2.82
+    assert summary.cases["middle"] == 3.12
+    assert summary.change.middle_was_ft == 3.07
     assert summary.change.pct_was == {}
     assert summary.change.worse is True
     assert summary.change.since == datetime.fromisoformat(previous["generated_at"])
 
 
-@pytest.mark.parametrize("was_stick", [None, 2.86])
+@pytest.mark.parametrize("was_stick", [None, 3.11])
 def test_no_change_when_nothing_moved(art, cfg, spread, was_stick):
     changes = {} if was_stick is None else {"middle_peak_ft": was_stick + OFF}
     assert _summary(art, spread, cfg, previous=_record(art, spread, **changes)).change is None
@@ -395,20 +395,20 @@ def test_stop_log_options_step_down_the_pull_sequence(art, cfg, spread):
     stop_logs = summary.stop_logs
     assert (stop_logs.main, stop_logs.aux, stop_logs.main_blocked) == (3, 2, False)
     assert stop_logs.label == "main 3 · aux 2" and stop_logs.is_default is False
-    # The gentlest pull, then the gentlest that clears the bridge level (the worst at stake);
-    # nothing clears overtopping, so pulling all isn't shown.
-    assert [(o.main, o.aux) for o in stop_logs.options] == [(3, 2), (2, 1), (2, 0)]
+    # The gentlest pull, then the gentlest that clears the bridge level (the worst at stake): only
+    # pulling every log does.
+    assert [(o.main, o.aux) for o in stop_logs.options] == [(3, 2), (2, 1), (0, 0)]
     assert [(o.caption, o.detail) for o in stop_logs.options] == [
-        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull", "1 main · 2 aux")]
-    assert [o.label for o in stop_logs.options] == ["main 3 · aux 2", "main 2 · aux 1", "main 2 · aux 0"]
+        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull all", "3 main · 2 aux")]
+    assert [o.label for o in stop_logs.options] == ["main 3 · aux 2", "main 2 · aux 1", "main 0 · aux 0"]
     # Each bar's worst level still in reach: the bridge level until it's cleared.
     assert [(o.chance_label, o.chance_pct) for o in stop_logs.options] == [
-        ("Bridge", 14), ("Bridge", 4), ("Overtop", 14)]
+        ("Bridge", 18), ("Bridge", 8), ("Overtop", 10)]
     leave = stop_logs.options[0]
     assert (leave.dry_ft, leave.middle_ft, leave.wet_ft) == (
         summary.cases["dry"], summary.cases["middle"], summary.cases["wet"])
     assert leave.pct == {lv.key: lv.pct for lv in summary.levels}
-    assert [o.pct["overtop"] for o in stop_logs.options] == [26, 18, 14]
+    assert [o.pct["overtop"] for o in stop_logs.options] == [32, 24, 10]
 
 
 def test_default_count_is_marked(art, cfg, spread):

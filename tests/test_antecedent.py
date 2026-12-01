@@ -91,10 +91,10 @@ def _synthetic_record(art, control, *, s_agw0, hours, rain=None, month=9, h0=339
 
 
 def test_estimate_state_recovers_end_state_after_the_drainage_window(art):
-    """Over a > 5-half-life record with periodic storms, the seasonal seed has drained and the
-    assimilated T0 groundwater tracks the model's true end state within ~20%."""
+    """Over a 7-half-life record with periodic storms, the seasonal seed has drained and the
+    assimilated T0 groundwater tracks the model's true end state within 10%."""
     control = control_elev_for_stop_logs(art, art.stop_logs.seasonal_default(True))
-    days = round(5.7 * antecedent.groundwater_half_life_days(art))   # > 5 half-lives
+    days = round(7 * antecedent.groundwater_half_life_days(art))     # 7 half-lives
     hours = days * 24
     rain = [0.0] * hours
     for d0 in range(6, days, 11):                        # a storm every ~11 days
@@ -104,9 +104,9 @@ def test_estimate_state_recovers_end_state_after_the_drainage_window(art):
                                   sm0=art.hspf.LZSN_in / 3)      # a third full
     est = antecedent.estimate_state(art, rec, recs[-1].t, control)
     assert est is not None
-    # ~15 %, loosened to 20 % with the 8-in soil store (2026-11-28): the seed's wetter spring soil
-    # percolates longer before the two runs' soils converge, and groundwater remembers it.
-    assert abs(est.state.s_agw - recs[-1].s_agw) / recs[-1].s_agw < 0.20
+    # ~4 % at 7 half-lives. A larger soil store (8 in from 2026-11-28, 9 in from 2026-11-30)
+    # remembers the seed's wetter spring soil longer: at 5.7 half-lives it was still ~15-21 % off.
+    assert abs(est.state.s_agw - recs[-1].s_agw) / recs[-1].s_agw < 0.10
 
 
 def test_estimate_state_blends_seasonal_to_historical_smoothly(art):

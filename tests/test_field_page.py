@@ -383,24 +383,26 @@ def test_watch_with_change_shows_the_was_line_faster_actions_next_level_and_stop
     assert page.get_by_test_id("next-level").inner_text() == "At 2.30 ft"   # Emergency Level 1
     stop_logs = page.get_by_test_id("stop-logs")
     assert stop_logs.inner_text().startswith("Stop logs: main 3 · aux 2")
-    # The gentlest pull already clears overtopping, the worst level at stake; nothing clears EAP 2.
-    assert stop_logs.get_by_test_id("option-bar").count() == len(summary.stop_logs.options) == 2
+    # The gentlest pull lowers the warning chance; 1 main + 2 aux clears overtopping, the worst level
+    # at stake; nothing clears EAP 2.
+    assert stop_logs.get_by_test_id("option-bar").count() == len(summary.stop_logs.options) == 3
     captions = [t.text_content() for t in stop_logs.get_by_test_id("option-caption").all()]
     # Each detail wraps at its " · " onto a second line.
     details = [[ln.text_content() for ln in t.locator("tspan").all()]
                for t in stop_logs.get_by_test_id("option-detail").all()]
-    assert captions == ["Leave", "Pull"]
-    assert details == [["main 3", "aux 2"], ["1 main", "1 aux"]]
+    assert captions == ["Leave", "Pull", "Pull"]
+    assert details == [["main 3", "aux 2"], ["1 main", "1 aux"], ["1 main", "2 aux"]]
     # Each bar is coloured by the levels it crosses: water blue below EAP 1, then each level's colour.
     segments = [[seg.get_attribute("data-level") for seg in bar.get_by_test_id("bar-segment").all()]
                 for bar in stop_logs.get_by_test_id("option-bar").all()]
-    assert segments == [["none", "eap1", "early_warning", "eap2", "overtop"],   # 0.78 to 4.15 ft
-                        ["none", "eap1", "early_warning", "eap2"]]              # 0.78 to 3.79 ft
-    # Each bar's worst level still in reach: pulling takes overtopping off the table, not EAP 2.
+    assert segments == [["none", "eap1", "early_warning", "eap2", "overtop"],   # into the overtop zone
+                        ["none", "eap1", "early_warning", "eap2", "overtop"],
+                        ["none", "eap1", "early_warning", "eap2"]]              # stops below it
+    # Each bar's worst level still in reach: the second pull takes overtopping off the table, not EAP 2.
     chances = stop_logs.get_by_test_id("option-chance").all()
-    assert [t.text_content() for t in chances] == ["22%", "22%"]
-    assert [t.get_attribute("class") for t in chances] == ["c-overtop", "c-eap2"]   # each in its level's colour
-    assert [o.chance_label for o in summary.stop_logs.options] == ["Overtop", "EAP 2"]
+    assert [t.text_content() for t in chances] == ["22%", "22%", "22%"]
+    assert [t.get_attribute("class") for t in chances] == ["c-overtop", "c-overtop", "c-eap2"]   # each in its level's colour
+    assert [o.chance_label for o in summary.stop_logs.options] == ["Overtop", "Overtop", "EAP 2"]
 
 
 def test_stop_logs_header_marks_the_default_and_a_blocked_main(show, art, cfg):
@@ -414,7 +416,7 @@ def test_stop_logs_header_marks_the_default_and_a_blocked_main(show, art, cfg):
     # Clearing the main clears the bridge level, clearing it and pulling clears overtopping.
     assert captions == ["Leave", "Pull", "Clear", "Clear"]
     assert [[ln.text_content() for ln in t.locator("tspan").all()]
-            for t in page.get_by_test_id("option-detail").all()][2:] == [["main", "debris"], ["+ 1 main", "1 aux"]]
+            for t in page.get_by_test_id("option-detail").all()][2:] == [["main", "debris"], ["+ 1 main", "2 aux"]]
     assert [(o.chance_label, o.chance_pct) for o in summary.stop_logs.options] == [
         ("Bridge", 22), ("Bridge", 22), ("Overtop", 22), ("EAP 2", 22)]
     assert page.get_by_test_id("actions").inner_text().index("Clear the main spillway") < \

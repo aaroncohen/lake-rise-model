@@ -25,8 +25,8 @@ gauge-derived analysis with provenance.
 
 - **Anchors must pass.** After any change touching hydrology or the spillway, run
   `.venv/bin/lake-rise validate` (Step 6 peak 343.1 ± 0.5; summer (2-log) dry-equilibrium 339.6–339.8)
-  and `.venv/bin/pytest -q`. Step 6 sits at **~342.88 ft** with `PERC_coeff = 0.30`
-  and `IFEXP = 3` (2026-11-28 refit on corrected rain): ~0.28 ft above the 342.6 floor, and
+  and `.venv/bin/pytest -q`. Step 6 sits at **~343.00 ft** with `PERC_coeff = 0.30`,
+  `IFEXP = 1.5` and `LZSN_in` 9 (2026-11-30): ~0.4 ft above the 342.6 floor, and
   raising `PERC_coeff` or `IFEXP` lowers it. Re-verify both anchors on any subsurface edit.
 - **Our rain gauge read ~1.6x the true rain until 2026-11-28 07:50Z** (calibration log
   2026-11-28; Brightwater / Cottage Lake / Hollywood Hill county gauges). Its gains are set on
@@ -61,11 +61,14 @@ gauge-derived analysis with provenance.
   06Z delivery (3.07 cfs vs target 3.10), the fall below-crest storms, the storm backtests, the
   multi-week runs (they show error building across storms) and Step 6.
 - **Watershed ET and the soil store are new and must be re-checked on every storm** (2026-11-28):
-  `monthly_pet_in` is the weather station's reference ET, `LZETP` 0.85, `LZSN_in` 8, fitted
-  mainly on Nov 15 and Nov 24, and held when refit on corrected rain. After each storm, re-run the
-  storm backtests, the multi-week runs and the fall-storm balance (calibration log, top open item). Watch for the watershed's wet-up switch-on; if it is
-  a sharp threshold, tune it (`IFEXP`, or a fill-and-spill store) carefully on several storms,
-  never one, and re-check June and Step 6.
+  `monthly_pet_in` is the weather station's reference ET, `LZETP` 0.85, `LZSN_in` 9. After each
+  storm, re-run the storm backtests, the multi-week runs and the fall-storm balance (calibration
+  log, top open item). The watershed's runoff ramps up progressively as the fall wets the soil
+  (2026-11-30: `IFEXP` 3 → 1.5, fitted on the two storms the laser read cleanly, Nov 9 and 15);
+  keep tuning it on several storms, never one, and re-check June and Step 6.
+- **The lake laser degraded at the 2026-11-27 field visit** (calibration log 2026-11-30): 2–5 valid
+  minutes an hour instead of 40–50, and it steps ~0.1 ft in rain and across dropouts. Don't fit
+  on its readings from 2026-11-26 22Z until it is checked against the stick and fixed.
 - **The live forecast's rain is the calibrated ECMWF ensemble** (`ensemble_rain`,
   `scenarios.ensemble_members`): all 50 members are run; low/median/high and the crossing
   probabilities come from their peaks. `calibration_by_day` is fitted to the corrected gauge

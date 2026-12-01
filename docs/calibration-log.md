@@ -39,10 +39,10 @@ as usual.
 | Parameter (in `crystal_lake_v0.json`) | Value | Basis | Confidence |
 |---|---|---|---|
 | `monthly_pet_in` + `hspf.LZETP` (watershed ET) | on-site reference ET × **0.85** (was the climatological table × 0.70) | **New 2026-11-28.** Jul–Nov are the station's FAO-56 reference ET (2026-11-04 entry); Dec–Jun the old table × 1.3 (estimated). The old table ran 20–50 % low, so the modelled summer drawdown was too small. 0.85 is an assumed conifer coefficient (not yet sourced). | measured Jul–Nov; coefficient assumed |
-| `hspf.LZSN_in` | **8.0 in** (was 4.5) | **Holds on corrected rain (2026-11-28).** **2026-11-28.** Inside this summer's mass-curve deficit (cumulative ET − rain from June 13: ~6 in at the old ET, ~12 in at full reference ET). Chosen with `LZETP` against June 13, the fall below-crest storms and Nov 15 / 24. **Re-check on every storm** (open items). | provisional (two informative storms) |
+| `hspf.LZSN_in` | **9.0 in** (was 8.0; 4.5 before 2026-11-28) | **2026-11-30: 8 → 9 with `IFEXP` 3 → 1.5** (that entry): the larger store keeps June 13 at 3.04 cfs as the gentler wetness curve sheds more storm rain. **2026-11-28:** 4.5 → 8, inside this summer's mass-curve deficit (cumulative ET − rain from June 13: ~6 in at the old ET, ~12 in at full reference ET). **Re-check on every storm** (open items). | provisional (two clean storms) |
 | `hspf.AGWRC_per_day` | **0.98** (~34-day half-life; was 0.97) | **0.98 since 2026-11-28** (was 0.97; refit on corrected rain: carries spring recharge into June, 3.07 cfs vs 3.10). Moderate subsurface store. The Ecology Till nominal 0.996 (~173 d) returned ~nothing within an event window, so soil drainage routed there was lost to the near-term budget and the modeled lake drew down after rain while the gauge held/rose. Within EPA Tech Note 6 typical 0.92–0.99. | reasoned; gauge-consistent |
 | `hspf.PERC_coeff` | **0.30** (was 0.42) | **0.30 since 2026-11-28** (was 0.42; every fit below used rain ~1.6× high; refit with AGWRC 0.98 and the deep zone off). **Calibrated to the 2026-06-12 gauge recession** (~3.7 cfs sustained delivery 66 h after rain). 0.10→0.20 (06-12) →0.31 (07-03, after the #3 interflow change) were fitted with ~1.5×-high rain (2.89 vs 1.94 in). **Re-derived on 2026-11-04** with the true rain: 0.49 on the 10-day seasonal-seed hindcast, then 0.43 on the archive-replay spin-up the live forecast now uses (same code for fit and forecast), then **0.42** once lake evaporation entered the balance and leakage went to 0 (June target 3.70 − 0.69 + 0.68 = 3.69 cfs). The event constrains it weakly (target 2.3–4.6 cfs within gauge noise; solve 0.085–0.49 by spin-up start). Re-fit on the Nov 2026 AR recession. **2026-11-27:** with the surveyed crests the June target re-derives to **3.10 cfs**; the refit (0.13) worsens every November backtest, so 0.42 stays (June 3.52, inside the band). | weakly constrained (1 noisy event); alert-path-consistent |
-| `hspf.IFEXP` | **3.0** (was 2.0 = `INFEXP`) | **Held at 3 on corrected rain (2026-11-28).** **New 2026-11-14.** Interflow-generation exponent, split from `INFEXP`: a (SM/LZSN)^IFEXP share of rain sheds to interflow. From the fall 2026 below-crest storms, mainly Nov 9–10 (0.156 ft modeled at 2 vs ~0.01 measured; 0.048 at 3). Lowers Step 6 342.80 → 342.72. | provisional (one storm) |
+| `hspf.IFEXP` | **1.5** (was 3.0; 2.0 = `INFEXP` before 2026-11-14) | **2026-11-30: 3 → 1.5** with `LZSN_in` 8 → 9 (that entry): the runoff ramps up as the fall wets the soil; the clean storms delivered 1.5 % (Nov 9) and 3.6 % (Nov 15) of their rain against 0.5 % and 1.0 % modeled at 3. Step 6 343.00. **2026-11-14:** 2 → 3 from Nov 9–10 on the over-read rain; held 2026-11-28 when the Nov 24–26 post-peak laser drop read as a storm that delivered nothing. | provisional (two clean storms) |
 | `deep_zone` | **off** (capacity 0; was 4 in, et_coeff 1.0, gate_exp 4) | **Off since 2026-11-28** (capacity 0): fitted to a fall that only looked dry because of the over-read rain. **New 2026-11-14.** Deficit-gated recharge: percolation refills the deep zone before recharging groundwater; deep roots draw it down only for ET the soil can't meet. Hand-fitted to June 2026 (3.52 cfs vs 3.7 target) against the eight fall 2026 storms (0.24 ft modeled vs ~0.09 measured, from 1.00). capacity 2–6 in and gate_exp 1–2 fit about as well. **2026-11-27:** gate_exp 2 → 4 against the survey's lower June target (3.10 cfs): June 3.35, fall storms closer, November unchanged. | provisional |
 | `ensemble_rain.calibration_by_day` | per lead day, e.g. day 1 mean_scale **0.92**, spread_scale **0.62**, added_spread **0.28**, size_exp **1.4** (was 0.945 / 0.889 / 0.218, no size_exp) | **Refit 2026-11-28 against the corrected gauge with a storm-size exponent (`size_exp` 1.4)**; values in the 2026-11-28 entry. **New 2026-11-14.** Square-root-space bias/spread correction of the 50 ECMWF members that now drive the live forecast. Fitted by quantile score to the gauge over 531 runs (2026-02-21 to 11-13); out of sample it leaves 9–13 % of forecast-wet periods above the 90th percentile (raw 25–26 %). Replaces `uncertainty.lead_ratio_by_day` live; that band is now only the fallback. **Since 2026-11-14 (later entry) the crossing chances are member counts**: the share of the 50 peaks reaching a level, in 2 % steps; the fallback band keeps its smoothed CDF. | gauge-calibrated |
 | `spillway.leakage.cfs_per_ft2` | **0.0** (no seam seepage) | 0.0557 → 0.040 (06-12) → **0 (2026-11-04)**: with open-water evaporation in the lake balance the 3-log dry-equilibrium holds at 339.667 ft with no seepage — the ~0.6 cfs once attributed to leakage was evaporation. Operator: no outflow through the boards (2026-11-04); a small leak under the boards seen since (2026-11-27 entry), ~0.003–0.01 cfs, too small to matter. Mechanism kept for a future gauge-clean re-fit; below the documented 0.5–2.0 cfs seepage bounds, which are not enforced. | gauge + operator consistent |
@@ -2600,3 +2600,80 @@ deep zone off, the 07:50Z cutover and `size_exp` 1.4. First live reading 1.02 ft
 2. After any subsurface/spillway change, re-run `lake-rise validate` (both anchors) and
    `pytest`; if you have HA access, re-run the post-rain comparison against the live trace.
 3. Record the change here with a dated entry and update the artifact `*_comment`.
+
+### 2026-11-30 — The 48 h undershoot: mostly the lake laser; the watershed's gradual wet-up refit (`IFEXP` 3 → 1.5, `LZSN_in` 8 → 9)
+
+**Trigger:** the 48 h live backtest ending 2026-12-01 04Z (stop logs main 2 · aux 1 · main blocked,
+1.05 in of corrected rain) ended **−0.11 ft** (1.17 modeled vs 1.28 ft stick). The model started with
+its soil store 30 % full (2.45 of 8 in) and gave the lake 0.018 ft of quick runoff over 48 h against
+0.087 ft of rain on the lake itself.
+
+**The lake laser has been degraded since the 2026-11-27 field visit.** The laser returns either a
+near echo (the water, ~22–25 in of air gap) or a far echo (~46 in, not water); the level is the
+median of the valid minutes.
+- Valid minutes per hour: a median of **38–54 every day Nov 14–27**, then **2–5.5 from Nov 28**
+  (half or more of the hours under 5).
+- Across the visit's dropout (Nov 27 ~20Z, when the stop-log helper was also changed) the level
+  **stepped up ~0.1 ft**: flat at 0.89 for 18 dry hours before, 0.98–1.02 after, on 0.07 in of rain.
+- Klev read **0.97 ft on the stick** on Nov 29 ~18:40Z (aux barely spilling); the laser read
+  1.04–1.09 then. The laser now reads ~0.07–0.1 ft above the stick.
+- In this storm the level jumped **+0.095 ft in one hour** (Nov 30 14→15Z) on 0.055 in of rain, with
+  ~2 valid minutes behind some hours (1.33 ft at 18Z from one or two). Not physical.
+- Cause unknown: the mount bumped at the visit, something in the beam, or the lake reaching the
+  crests (a sloped, flowing surface near the spillway) at the same time.
+
+**The laser also steps in rain.** Nov 8: the near echo shortened by ~2 in as the rain began (+0.18 ft),
+held there 18 dry hours, dropped out, and came back 2 in longer: the real rise was ~0.03–0.05 ft,
+about the rain on the lake. A film of water on the window would do this.
+
+**What the other suspects can do:**
+- **Stop logs, crests, the blocked main:** the model's spillway removed only 0.018 ft over the 48 h,
+  so no crest or log error moves this backtest by more than ~0.02 ft. An open main would make the
+  model lower still. Klev's "no flow over the main" at 0.97 ft is what its 0.98 crest gives with no
+  debris at all, so that reading doesn't show the blockage; the debris itself was seen.
+- **Rain:** our gauge read ~1.2–1.4× the county gauges in this storm, so the model's rain is if
+  anything high, which works against the undershoot.
+- **Lake area:** not checked; runoff's share of a rise scales with 1/area.
+
+**The watershed's wet-up, from the storms the laser read cleanly** (water balance: lake rise − rain on
+the lake + lake evaporation + spillway outflow; window 6 h before the first rain hour to 18 h after
+the last; C = that water as inches over the 2,131-acre watershed ÷ rain; cum = corrected rain since
+Sep 1; SM % = the replayed soil store at the start):
+
+| Storm (UTC) | Rain in | Cum in | SM % | C measured | C modeled | Laser |
+|---|---|---|---|---|---|---|
+| Sep 5 – Oct 27 (5 storms) | 0.4–0.8 | 0–2.7 | 0 | mostly < 0 | 0.012–0.017 | not checked |
+| Nov 8 | 0.55 | 3.5 | 2 | ≈ 0 (0.008 includes the rain step) | 0.005 | rain step |
+| Nov 9 | 0.74 | 4.1 | 6 | 0.018 | 0.007 | clean |
+| Nov 15 | 0.77 | 5.1 | 11 | **0.044** | 0.010 | clean: steady rise, held 2 days |
+| Nov 24–26 | 2.04 | 6.0 | 14 | ≈ 0.02 to the peak | 0.021 | steps after the peak |
+| Nov 29 – Dec 1 | 1.01 | 8.2 | 30 | (0.069, unreliable) | 0.031 | degraded |
+
+- Runoff switches on after ~4 in of fall rain and was ~4 % on Nov 15 against the model's 1 %. That
+  is real; how far it has climbed since can't be read from the laser.
+- Sensitivity (not adopted): `LZSN_in` 4 gives 0.025 on Nov 15; `IFEXP` 1.5 gives 0.035. Both
+  overshoot Nov 24–26.
+
+**Refit (operator, the same day): `IFEXP` 3 → 1.5, `LZSN_in` 8 → 9.** The joint scorer of the
+2026-11-28 refit, on the archive cut at **2026-11-26 22Z** (after it, the Nov 26–27 0.89 ft plateau:
+the lake can't fall 0.12 ft below the crest in 2–4 h, and Klev's "aux barely spilling" on Nov 29
+puts it near the 0.99 crest, close to the post-visit reading), plus the clean storms' share of rain:
+
+| Variant | June 13 cfs | Storm end bias / peak abs | 3-mo bias / end | 6-wk bias / end | 3-wk bias / end | Nov 9 / 15 / 24 pk (model) | Step 6 |
+|---|---|---|---|---|---|---|---|
+| measured | 3.10 | | | | | 1.5 / 3.6 / 1.7 % | 343.1 ± 0.5 |
+| `IFEXP` 3, `LZSN` 8 (was) | 3.13 | −0.019 / 0.108 | +0.017 / −0.056 | −0.115 / −0.142 | −0.090 / −0.103 | 0.5 / 1.0 / 1.3 % | 342.89 |
+| `IFEXP` 2 | 2.98 | −0.011 / 0.101 | +0.025 / −0.002 | −0.103 / −0.089 | −0.069 / −0.053 | 0.6 / 1.8 / 1.8 % | 342.94 |
+| `IFEXP` 1.5 | 2.84 | +0.003 / 0.094 | +0.044 / +0.100 | −0.079 / +0.005 | −0.030 / +0.032 | 0.9 / 3.3 / 2.6 % | 342.98 |
+| **`IFEXP` 1.5, `LZSN` 9 (chosen)** | **3.04** | **0.000 / 0.094** | +0.034 / +0.050 | −0.088 / −0.036 | −0.044 / −0.006 | 0.9 / 2.9 / 2.3 % | **343.00** |
+| `IFEXP` 1.5, `LZSN` 10 | 3.25 | −0.003 / 0.094 | +0.027 / +0.012 | −0.095 / −0.068 | −0.056 / −0.036 | 0.8 / 2.6 / 2.1 % | 343.01 |
+| `IFEXP` 1.25, `LZSN` 10 | 3.15 | +0.010 / 0.093 | +0.048 / +0.103 | −0.072 / +0.012 | −0.022 / +0.031 | 1.2 / 3.8 / 2.7 % | 343.03 |
+
+- A gentler curve fixes the November under-prediction without hurting the storm backtests; `LZSN`
+  9 brings back the June delivery the gentler curve costs (more storm rain sheds, less percolates).
+  `IFEXP` 1.25 fits Nov 15 better but over-delivers Nov 24–26 and the fall storms more.
+- The fall below-crest storms (Aug 29 – Nov 15) now model 0.119 ft against 0.067 measured (0.106
+  before); that balance includes the Nov 8 rain step.
+- Rolling 14-day ends: bias +0.005 (was −0.008), mean |end| 0.067 (0.068). Dry equilibrium 339.761.
+- Still to watch: two clean storms carry this. Re-check on every storm, once the laser is fixed and
+  read against the stick. Scripts: scratch (`fit2.py`, `season_runoff.py`, `near_echo.py`).
