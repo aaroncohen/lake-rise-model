@@ -2677,3 +2677,19 @@ puts it near the 0.99 crest, close to the post-visit reading), plus the clean st
 - Rolling 14-day ends: bias +0.005 (was −0.008), mean |end| 0.067 (0.068). Dry equilibrium 339.761.
 - Still to watch: two clean storms carry this. Re-check on every storm, once the laser is fixed and
   read against the stick. Scripts: scratch (`fit2.py`, `season_runoff.py`, `near_echo.py`).
+
+### 2026-11-30 — A bad lake reading no longer floors the watershed state (no parameter change)
+
+**Found after the refit deploy:** the live forecast was in its degraded-data mode, with the soil
+store full (9.0 of 9.0 in) instead of the replay's ~30–37 %. The rain and the forecast were fine;
+the trigger was the lake laser, "gauge reading is invalid (no valid water-surface reading)", which
+it is for most minutes since the 2026-11-27 fault. A stale or invalid gauge set the same flag as a
+rain outage, so the forecast skipped the archive replay and floored the soil and groundwater at
+the month's seasonal seed (#4), and December's seed is a full soil store. With the laser valid only
+a few minutes an hour, the forecast flipped between the replayed state and a saturated watershed.
+
+**Change:** the floor stays for what it was built for, gappy rain or a missing forecast
+(`rainfall_has_gaps`). A stale or invalid lake gauge is now its own flag (`lake_gauge_degraded`):
+it still marks the result not fresh (the page, the alerts and the forecast log say so as before),
+but the watershed state is replayed from rain as usual, since the replay doesn't use the lake level.
+Tests: the predictor leaves the state alone on a bad gauge; the live source sets only the gauge flag.

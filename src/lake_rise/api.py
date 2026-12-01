@@ -523,6 +523,7 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 forecast_scenarios=scenarios,
                 initial_sm_in=None,
                 rainfall_has_gaps=conditions.has_gaps,
+                lake_gauge_degraded=conditions.lake_gauge_degraded,
             )
             # Same spin-up as the alert path: replay the archived true rain, topped up with
             # this pull's measured hourly rain (not the synthetic older-block prepend).
@@ -561,7 +562,7 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 "rain_month_in": conditions.month_in,
                 "rain_event_in": conditions.event_in,
                 "as_of": conditions.as_of,
-                "data_fresh": not conditions.has_gaps,
+                "data_fresh": not (conditions.has_gaps or conditions.lake_gauge_degraded),
                 "forecast_source": forecast_source,
             },
             "past": {

@@ -24,6 +24,7 @@ class Snapshot(BaseModel):
     stop_logs_is_default: bool = False   # the seasonal default, not the helpers' values
     trailing_rainfall_in: list[float] = Field(default_factory=list)
     rainfall_has_gaps: bool = False
+    lake_gauge_degraded: bool = False
     forecast_point_in: list[float] = Field(default_factory=list)
     forecast_pop_frac: list[float] | None = None
     noaa_high_total_in: float | None = None
@@ -65,4 +66,5 @@ def bundle_from_snapshot(art: Artifact, snap: Snapshot | dict) -> InputBundle:
         ensemble_members=members,
         ensemble_cycle=snap.ensemble_run["cycle"] if members else None,
         rainfall_has_gaps=snap.rainfall_has_gaps,
+        lake_gauge_degraded=snap.lake_gauge_degraded,
     )

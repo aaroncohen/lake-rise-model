@@ -63,6 +63,7 @@ def forecast_record(bundle: InputBundle, result: PredictionResult, *, artifact_v
         "stop_logs": bundle.stop_logs.as_dict(),
         "data_fresh": result.data_fresh,
         "rainfall_has_gaps": bundle.rainfall_has_gaps,
+        "lake_gauge_degraded": bundle.lake_gauge_degraded,
         # Where the watershed state came from (live: "archive_replay", or the fallback
         # "trailing_hindcast"); with rainfall_has_gaps it is floored at the seasonal seed (#4).
         "spinup": result.input_summary.get("spinup"),

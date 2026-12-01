@@ -358,7 +358,7 @@ def predict(bundle: InputBundle, art: Artifact) -> PredictionResult:
         p_cross_341=p_cross(th.early_warning),
         p_cross_crest=p_cross(th.dam_crest),
         p_cross_bridge_deck=p_cross(th.bridge_deck) if th.bridge_deck is not None else 0.0,
-        data_fresh=not bundle.rainfall_has_gaps,
+        data_fresh=not (bundle.rainfall_has_gaps or bundle.lake_gauge_degraded),
         peak_outside_validated_geometry=peak_outside,
         state_sm_in=end_state.sm,
         state_s_if_in=end_state.s_if,

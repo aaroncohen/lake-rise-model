@@ -907,7 +907,10 @@ def test_an_invalid_gauge_reading_is_degraded_even_while_the_sensor_reports(art)
     assert "invalid" in src.gauge_problem(now)
     obs = src.fetch_gauge_observation(now)
     assert obs.gauge_ft is None and not obs.confirmed
-    assert src.fetch_snapshot().rainfall_has_gaps is True
+    snap = src.fetch_snapshot()
+    # Not fresh, but only the gauge: the rain is fine, so the watershed state isn't floored.
+    assert snap.lake_gauge_degraded is True and snap.rainfall_has_gaps is False
+    assert src.fetch_conditions().lake_gauge_degraded is True
 
 
 def _invalid_source(art, lost_hours_ago):

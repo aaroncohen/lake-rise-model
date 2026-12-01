@@ -64,12 +64,15 @@ class InputBundle(BaseModel):
     # seasonal-seed hindcast over trailing_rainfall_in.
     spinup_state: SpinupState | None = None
 
-    # Degraded-data signal (spec 2.2): the trailing rainfall record is sparse/gappy
-    # (recorder outage) and/or the live lake gauge is stale -- either degrades the
-    # state estimate. Gappy rain biases the hindcast dry, so when this is set the
-    # predictor floors the spun-up SM/AGW at the month's climatological seed (#4) and
-    # the result is flagged not-fresh.
+    # Degraded-rain signal (spec 2.2): the trailing rainfall record is sparse/gappy
+    # (recorder outage) or the forecast rain is missing. Gappy rain biases the hindcast dry,
+    # so when this is set the predictor floors the spun-up SM/AGW at the month's
+    # climatological seed (#4) and the result is flagged not-fresh.
     rainfall_has_gaps: bool = False
+    # The live lake gauge is stale or has no valid water-surface reading. The result is
+    # flagged not-fresh, but the watershed state is left alone: it is replayed from rain and
+    # doesn't use the lake level (2026-11-30, when the degraded laser kept flooring it).
+    lake_gauge_degraded: bool = False
 
     @property
     def horizon_hours(self) -> int:

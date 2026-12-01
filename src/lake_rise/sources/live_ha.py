@@ -179,7 +179,8 @@ class LiveConditions:
     trailing_rainfall_in: list[float]   # ~30d hourly series (older_block + recent_hourly)
     forecast_point_in: list[float]
     forecast_pop_frac: list[float]
-    has_gaps: bool
+    has_gaps: bool                  # the rain or its forecast is degraded (floors the state)
+    lake_gauge_degraded: bool = False   # the lake gauge is stale or invalid (not-fresh only)
 
 
 def _state_age_hours(state: dict, now: datetime) -> float:
@@ -562,17 +563,17 @@ class LiveHASource:
         reading = self._smoothed_reading(now) if lake_reading_ft is None else lake_reading_ft
 
         trailing, rain_degraded, _ = self._trailing_rain(now)
-        # rainfall_has_gaps = an ACTUAL failure of the driving data, not a proxy: the rain
+        # rainfall_has_gaps = an ACTUAL failure of the driving rain, not a proxy: the rain
         # history couldn't be retrieved or the accumulator was unavailable for a real stretch
         # (a dry-but-healthy accumulator just holds its value, so this is NOT confounded with
-        # dry weather); OR the lake gauge is genuinely stale. Either degrades the state
-        # estimate, so the predictor floors the spun-up state at the seasonal normal (#4).
-        rain_fetch_failed = rain_degraded
+        # dry weather), or the forecast is missing. That degrades the state estimate, so the
+        # predictor floors the spun-up state at the seasonal normal (#4). A stale or invalid lake
+        # gauge only marks the result not-fresh: the watershed state comes from rain alone.
+        has_gaps = rain_degraded
         try:
             lake_stale = self.gauge_problem(now) is not None   # stale OR invalid gauge
         except httpx.HTTPError:
             lake_stale = True
-        has_gaps = rain_fetch_failed or lake_stale
 
         try:
             fc = self._get_forecast(self.cfg.forecast_entity)[: self.cfg.horizon_hours]
@@ -591,6 +592,7 @@ class LiveHASource:
             stop_logs_is_default=stop_logs_is_default,
             trailing_rainfall_in=trailing,
             rainfall_has_gaps=has_gaps,
+            lake_gauge_degraded=lake_stale,
             forecast_point_in=point,
             forecast_pop_frac=pop,
             noaa_high_total_in=None,
@@ -649,8 +651,9 @@ class LiveHASource:
         # --- recent hourly series (~10d) ------------------------------------------
         recent_hourly, rain_degraded, recent_raw_in = self._trailing_rain(now)
         # Rain history unretrievable / accumulator unavailable for a real stretch (not dry
-        # weather); OR the lake gauge is stale. Either degrades the state estimate -> floored.
-        has_gaps = rain_degraded or lake_stale
+        # weather) degrades the state estimate -> floored. A stale lake gauge doesn't (it is
+        # reported apart, ``lake_gauge_degraded``): the watershed state comes from rain alone.
+        has_gaps = rain_degraded
 
         # --- older block (~20d uniform prepend) -----------------------------------
         # Use monthly total to estimate what happened in the 20d before the 10d window.
@@ -694,6 +697,7 @@ class LiveHASource:
             forecast_point_in=point,
             forecast_pop_frac=pop,
             has_gaps=has_gaps,
+            lake_gauge_degraded=lake_stale,
         )
 
     def build_bundle(self, lake_reading_ft: float | None = None) -> InputBundle:

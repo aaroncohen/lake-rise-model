@@ -115,6 +115,20 @@ def test_gappy_data_floors_state_at_seasonal_normal(art):
     assert gappy.data_fresh is False
 
 
+def test_a_degraded_lake_gauge_is_not_fresh_but_leaves_the_watershed_state_alone(art):
+    """A stale or invalid lake gauge (the laser with no valid reading) marks the result
+    not-fresh, but the watershed state comes from rain alone, so it isn't floored to the
+    seasonal normal (2026-11-30: December's normal is a full soil store)."""
+    trailing = [0.0] * (20 * 24)
+    common = dict(as_of=datetime(2026, 7, 15), current_elevation_abs_ft=339.5,
+                  stop_logs=StopLogSetting(4, 3), trailing_rainfall_in=trailing,
+                  forecast_scenarios=synthesize_scenarios(art, [0.0] * 12, month=7))
+    clean = predict(InputBundle(**common), art)
+    gauge = predict(InputBundle(**common, lake_gauge_degraded=True), art)
+    assert gauge.state_sm_in == clean.state_sm_in < art.seasonal_sm_default(7)   # not floored
+    assert gauge.data_fresh is False and clean.data_fresh is True
+
+
 def test_predict_trajectories_are_monotone_in_scenario(art):
     """high scenario peak >= median >= low (same start state)."""
     storm = sim.constant_storm(0.15, 48)
