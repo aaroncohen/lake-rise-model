@@ -397,7 +397,9 @@ def test_watch_with_change_shows_the_was_line_faster_actions_next_level_and_stop
     assert segments == [["none", "eap1", "early_warning", "eap2", "overtop"],   # 0.78 to 4.15 ft
                         ["none", "eap1", "early_warning", "eap2"]]              # 0.78 to 3.79 ft
     # Each bar's worst level still in reach: pulling takes overtopping off the table, not EAP 2.
-    assert [t.text_content() for t in stop_logs.get_by_test_id("option-chance").all()] == ["22%", "22%"]
+    chances = stop_logs.get_by_test_id("option-chance").all()
+    assert [t.text_content() for t in chances] == ["22%", "22%"]
+    assert [t.get_attribute("class") for t in chances] == ["c-overtop", "c-eap2"]   # each in its level's colour
     assert [o.chance_label for o in summary.stop_logs.options] == ["Overtop", "EAP 2"]
 
 
