@@ -10,7 +10,7 @@ from lake_rise import forecast_log
 from lake_rise.alerting.rules import evaluate
 from lake_rise.artifact import StopLogSetting
 from lake_rise.bundle import ScenarioRain
-from lake_rise.field import summarize
+from lake_rise.field import FieldStopLogOption, pick_stop_log_options, summarize
 from lake_rise.observed import GaugeObservation
 from lake_rise.predict import predict, scenario_rain
 
@@ -237,7 +237,7 @@ def _record(art, bundle, **changes):
 
 def _options(art, bundle):
     return [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
-            for s in art.stop_logs.pull_options(bundle.stop_logs)]
+            for s in art.stop_logs.what_if_options(bundle.stop_logs)]
 
 
 def test_change_shows_when_the_middle_moved_0_05_ft(art, cfg, spread):
@@ -395,10 +395,15 @@ def test_stop_log_options_step_down_the_pull_sequence(art, cfg, spread):
     stop_logs = summary.stop_logs
     assert (stop_logs.main, stop_logs.aux, stop_logs.main_blocked) == (3, 2, False)
     assert stop_logs.label == "main 3 · aux 2" and stop_logs.is_default is False
+    # The gentlest pull, then the gentlest that clears the bridge level (the worst at stake);
+    # nothing clears overtopping, so pulling all isn't shown.
     assert [(o.main, o.aux) for o in stop_logs.options] == [(3, 2), (2, 1), (2, 0)]
     assert [(o.caption, o.detail) for o in stop_logs.options] == [
         ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull", "1 main · 2 aux")]
     assert [o.label for o in stop_logs.options] == ["main 3 · aux 2", "main 2 · aux 1", "main 2 · aux 0"]
+    # Each bar's worst level still in reach: the bridge level until it's cleared.
+    assert [(o.chance_label, o.chance_pct) for o in stop_logs.options] == [
+        ("Bridge", 14), ("Bridge", 4), ("Overtop", 14)]
     leave = stop_logs.options[0]
     assert (leave.dry_ft, leave.middle_ft, leave.wet_ft) == (
         summary.cases["dry"], summary.cases["middle"], summary.cases["wet"])
@@ -562,3 +567,66 @@ def test_a_blocked_main_shows_in_the_options_and_puts_clearing_it_first(art, cfg
     # With only the aux spilling the middle case peaks higher.
     open_ = _summary(art, spread, cfg, options=_options(art, spread))
     assert summary.cases["middle"] > open_.cases["middle"]
+
+
+# ---- Which stop-log bars the card shows (pick_stop_log_options) ----
+
+def _opt(main, aux, blocked=False, *, middle, **pct):
+    """A candidate bar: chances for the five levels (unset = 0) and its middle peak."""
+    full = dict.fromkeys(("eap1", "early_warning", "eap2", "overtop", "bridge"), 0) | pct
+    return FieldStopLogOption(main=main, aux=aux, main_blocked=blocked, label="", caption="", detail="",
+                              dry_ft=middle - 0.3, middle_ft=middle, wet_ft=middle + 0.3, pct=full,
+                              chance_key="overtop", chance_label="Overtop", chance_pct=full["overtop"])
+
+
+def _picked(options, tiers):
+    return [(o.main, o.aux, o.main_blocked) for o in pick_stop_log_options(options, tiers)]
+
+
+def test_picks_the_gentlest_option_that_clears_the_worst_level_and_the_gentlest_step():
+    leave = _opt(3, 2, middle=3.4, eap2=60, overtop=30)
+    options = [leave,
+               _opt(2, 1, middle=3.2, eap2=40, overtop=10),   # gentlest step
+               _opt(2, 0, middle=3.0, eap2=20, overtop=0),    # gentlest to clear overtop
+               _opt(0, 0, middle=2.6, eap2=0)]                # the only one clearing EAP 2
+    assert _picked(options, ["overtop", "eap2"]) == [(3, 2, False), (2, 1, False), (2, 0, False), (0, 0, False)]
+
+
+def test_skips_a_harsher_step_that_adds_nothing():
+    leave = _opt(3, 2, middle=3.4, overtop=30)
+    options = [leave, _opt(2, 1, middle=3.0, overtop=0), _opt(2, 0, middle=2.98, overtop=0),
+               _opt(0, 0, middle=2.97, overtop=0)]
+    assert _picked(options, ["overtop"]) == [(3, 2, False), (2, 1, False)]
+
+
+def test_shows_the_least_chance_when_nothing_clears_the_worst_level():
+    leave = _opt(2, 1, middle=4.0, overtop=60)
+    options = [leave, _opt(2, 0, middle=3.9, overtop=50), _opt(0, 0, middle=3.7, overtop=30)]
+    assert _picked(options, ["overtop"]) == [(2, 1, False), (2, 0, False), (0, 0, False)]
+
+
+def test_a_blocked_main_shows_clearing_it_on_its_own():
+    leave = _opt(2, 1, True, middle=4.0, overtop=60)
+    options = [leave,
+               _opt(2, 0, True, middle=3.9, overtop=55),   # gentlest pull
+               _opt(2, 1, middle=3.6, overtop=35),         # clear the main
+               _opt(2, 0, middle=3.5, overtop=30),         # clear + pull: nothing new to say
+               _opt(0, 0, middle=3.3, overtop=20)]         # the least overtop chance
+    assert _picked(options, ["overtop"]) == [(2, 1, True), (2, 0, True), (2, 1, False), (0, 0, False)]
+
+
+def test_no_bars_beyond_today_when_nothing_helps():
+    leave = _opt(2, 0, middle=3.0, overtop=10)
+    assert _picked([leave, _opt(0, 0, middle=3.0, overtop=10)], ["overtop"]) == [(2, 0, False)]
+
+
+def test_at_most_five_bars():
+    leave = _opt(3, 2, True, middle=4.4, eap1=100, early_warning=90, eap2=80, overtop=70, bridge=60)
+    options = [leave,
+               _opt(2, 1, True, middle=4.3, eap1=100, early_warning=90, eap2=80, overtop=70, bridge=50),
+               _opt(3, 2, middle=4.0, eap1=100, early_warning=90, eap2=60, overtop=40, bridge=20),
+               _opt(2, 1, middle=3.6, eap1=100, early_warning=60, eap2=30, overtop=0, bridge=0),
+               _opt(2, 0, middle=3.2, eap1=90, early_warning=40, eap2=0),
+               _opt(0, 0, middle=2.6, eap1=40, early_warning=0)]
+    picked = _picked(options, ["bridge", "overtop", "eap2", "early_warning", "eap1"])
+    assert len(picked) == 5 and (0, 0, False) not in picked   # the mildest level's pick is the one dropped

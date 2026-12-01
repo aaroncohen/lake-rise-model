@@ -364,6 +364,18 @@ def test_pull_options_step_down_the_pull_sequence(art, current, options):
     assert art.stop_logs.pull_options(current) == options
 
 
+@pytest.mark.parametrize("current, options", [
+    (StopLogSetting(3, 2), [StopLogSetting(2, 1), StopLogSetting(2, 0), StopLogSetting(0, 0)]),
+    (StopLogSetting(2, 0), [StopLogSetting(0, 0)]),
+    (StopLogSetting(0, 0), []),
+    (StopLogSetting(2, 1, True), [StopLogSetting(2, 0, True), StopLogSetting(2, 1), StopLogSetting(2, 0),
+                                  StopLogSetting(0, 0)]),
+    (StopLogSetting(0, 0, True), [StopLogSetting(0, 0)]),   # clearing is the only change left
+])
+def test_what_if_options_add_clearing_the_main_and_the_emergency_step(art, current, options):
+    assert art.stop_logs.what_if_options(current) == options
+
+
 def test_a_blocked_main_passes_no_water_and_the_aux_carries_it(art):
     sp = art.spillway
     open_ = art.spillway_control(StopLogSetting(2, 1))

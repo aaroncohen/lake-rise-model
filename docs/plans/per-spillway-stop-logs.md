@@ -48,6 +48,22 @@ needs to be able to assume it is blocked.
   first: 4/3, 3/2, 2/1, 2/0). Options are the later entries at or below the current setting on both
   spillways, which gives the old [k-1 .. 0] options for every normal setting. Below the last entry
   (the main's two 3.5 in logs) is the EAP's emergency step, text only, as before.
+- The field page's stop-log card (operator, 2026-11-30). Candidates, gentlest first
+  (`StopLogs.what_if_options`): the pull options; with the main blocked, the main cleared at
+  today's logs, then cleared with each pull; last "Pull all", the EAP's emergency step (every
+  removable log out, the main cleared too, since a blocked main passes nothing however low its
+  logs go). The card shows the useful ones (`field.pick_stop_log_options`), in priority order:
+  1. today's setting;
+  2. for the worst level today's setting has a chance of reaching (and the lake hasn't), the
+     gentlest option that clearly avoids it (no forecast reaches it), else the one leaving the
+     least chance of it;
+  3. the gentlest step of each lever on its own, if it does anything: pulling logs, and with the
+     main blocked, clearing it;
+  4. for each milder level, worst first, the gentlest option that clearly avoids it.
+  An option no better than a gentler pick (no level's chance lower, middle peak not 0.05 ft lower)
+  is skipped; at most five bars, gentlest first. Under each bar is the chance of the worst level
+  that option can still reach ("22% Overtop" next to "22% EAP 2"), not always overtopping. The
+  chart's scale reaches every level a bar names, so its threshold line is always drawn.
 - Archive / gauge-minute store gain `aux_stop_log_count` and `main_blocked`; the forecast log
   stores `stop_logs` {main, aux, main_blocked}.
 

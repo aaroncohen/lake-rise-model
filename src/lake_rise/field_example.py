@@ -46,7 +46,7 @@ def example_summary(art: Artifact, cfg, as_of: datetime) -> FieldSummary:
     previous = forecast_log.forecast_record(before, predict(before, art),
                                             artifact_version=art.version, art=art)
     options = [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
-               for s in art.stop_logs.pull_options(bundle.stop_logs)]
+               for s in art.stop_logs.what_if_options(bundle.stop_logs)]
     summary = summarize(
         result, bundle, evaluate(result, bundle, art, cfg), art, observation=None,
         trend_ft_per_h=levels[-1] - levels[-2], trend_was_ft_per_h=levels[-2] - levels[-3],

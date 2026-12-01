@@ -223,6 +223,21 @@ class StopLogs(_ArtifactModel):
                 out.append(s)
         return out
 
+    def what_if_options(self, current: StopLogSetting) -> list[StopLogSetting]:
+        """The settings the field page can compare with ``current``, gentlest first: the pull
+        options; with the main blocked, the main cleared at today's counts and then with each pull;
+        last the EAP's emergency step, every removable log out (cleared too, since a blocked main
+        passes nothing however low its logs go). The page picks the useful ones
+        (``field.pick_stop_log_options``)."""
+        pulls = self.pull_options(current)
+        out = list(pulls)
+        if current.main_blocked:
+            out += [s._replace(main_blocked=False) for s in [current, *pulls]]
+        emergency = StopLogSetting(0, 0)
+        if emergency != current and emergency not in out:
+            out.append(emergency)
+        return out
+
     def floor(self) -> StopLogSetting:
         """The last entry of the pull sequence: as low as the logs go before the emergency step."""
         m, a = self.pull_sequence[-1]

@@ -95,13 +95,22 @@ class FieldNextLevel(BaseModel):
 class FieldStopLogOption(BaseModel):
     main: int
     aux: int
+    main_blocked: bool
     label: str                       # the setting: "main 2 · aux 0"
-    caption: str                     # "Leave" (the current setting) or "Pull"
+    # "Leave" (the current setting), "Pull" (down the pull sequence), "Clear" (the blocked main
+    # cleared: "main debris" at today's logs, "+ 1 aux" with a pull) or "Pull all" (the EAP's
+    # emergency step; "clear main" when blocked).
+    caption: str
     detail: str                      # under the caption: the setting when leaving, else what comes out ("1 main · 1 aux")
     dry_ft: float
     middle_ft: float
     wet_ft: float
     pct: dict[str, int | None]       # level_pcts for this option
+    # The worst level this option still has a chance of reaching, and that chance; with none, the
+    # mildest level at 0% (``FieldLevel.key`` / ``.label``).
+    chance_key: str
+    chance_label: str
+    chance_pct: int
 
 
 class FieldStopLogs(BaseModel):
@@ -110,7 +119,9 @@ class FieldStopLogs(BaseModel):
     main_blocked: bool
     label: str                       # "main 2 · aux 1"
     is_default: bool
-    options: list[FieldStopLogOption]   # [0] is "leave them" (current setting), then fewer
+    # [0] is "leave them" (current setting), then the useful ``StopLogs.what_if_options``, gentlest
+    # first (``pick_stop_log_options``).
+    options: list[FieldStopLogOption]
 
 
 class FieldFactor(BaseModel):
@@ -215,6 +226,58 @@ def _moved(a: float, b: float) -> Decimal:
     return Decimal(str(a)) - Decimal(str(b))
 
 
+# The stop-log card fits this many bars on a phone, today's setting included.
+_MAX_STOP_LOG_BARS = 5
+
+
+def pick_stop_log_options(options: list[FieldStopLogOption], tiers: list[str]) -> list[FieldStopLogOption]:
+    """The bars worth showing. ``options[0]`` is today's setting, the rest the candidates gentlest
+    first (``StopLogs.what_if_options``); ``tiers`` the levels today's setting has a chance of
+    reaching and the lake hasn't, worst first. Rules, in priority order:
+
+    1. Today's setting.
+    2. For the worst tier, the gentlest option that clearly avoids it (no forecast reaches it);
+       if none does, the option that leaves the least chance of it (gentlest of equals).
+    3. The gentlest step of each lever on its own, if it does anything (lowers a tier's chance,
+       or the middle peak by ``_MIDDLE_MOVE_FT``): pulling logs, and with the main blocked,
+       clearing it at today's logs.
+    4. For each milder tier, worst first, the gentlest option that clearly avoids it.
+
+    An option no better than a gentler pick (no lower chance of any tier, middle peak no lower by
+    ``_MIDDLE_MOVE_FT``) is skipped. At most ``_MAX_STOP_LOG_BARS``, shown gentlest first."""
+    leave, rest = options[0], options[1:]
+    keys = [k for k in leave.pct if leave.pct[k] is not None]
+
+    def better(o: FieldStopLogOption, than: FieldStopLogOption) -> bool:
+        return (any(o.pct[k] < than.pct[k] for k in keys)
+                or -_moved(o.middle_ft, than.middle_ft) >= _MIDDLE_MOVE_FT)
+
+    def rank(o: FieldStopLogOption) -> int:   # gentleness; today's setting is gentlest of all
+        return rest.index(o) if o in rest else -1
+
+    picked = [leave]
+
+    def take(o: FieldStopLogOption | None) -> None:
+        if o is None or o in picked or len(picked) >= _MAX_STOP_LOG_BARS:
+            return
+        if all(better(o, p) for p in picked if rank(p) < rank(o)):
+            picked.append(o)
+
+    def clears(tier: str) -> FieldStopLogOption | None:
+        return next((o for o in rest if o.pct[tier] == 0), None)
+
+    if tiers:
+        worst = tiers[0]
+        best = min(rest, key=lambda o: o.pct[worst], default=None)
+        take(clears(worst) or (best if best is not None and best.pct[worst] < leave.pct[worst] else None))
+    take(next((o for o in rest if o.main_blocked == leave.main_blocked and better(o, leave)), None))
+    take(next((o for o in rest if (o.main, o.aux) == (leave.main, leave.aux)
+               and o.main_blocked != leave.main_blocked and better(o, leave)), None))
+    for tier in tiers[1:]:
+        take(clears(tier))
+    return sorted(picked, key=rank)
+
+
 def _trend_change(now: float | None, was: float | None) -> str | None:
     """Faster or slower than an hour ago by 0.02 ft/h, moving the same way; else None. A lake
     that reads "steady" now has no trend change."""
@@ -299,7 +362,7 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
               surface_age_min: int | None = None,
               rain_rate_in_per_h: float | None = None) -> FieldSummary:
     """``previous`` is the forecast-log record from ``forecast_log.previous``; ``options`` are
-    ``(setting, prediction)`` for each setting below the current one (``StopLogs.pull_options``)."""
+    ``(setting, prediction)`` for each setting the page compares (``StopLogs.what_if_options``)."""
     off = art.datum.sensor_to_absolute_offset_ft
 
     def stick(abs_ft: float) -> float:
@@ -434,22 +497,32 @@ def summarize(result: PredictionResult, bundle: InputBundle, decision: AlertDeci
     stop_logs = None
     if cases is not None and options and not normal:   # a quiet day shows no stop-log options
         cur = bundle.stop_logs
+        pulls = {(p.main, p.aux) for p in art.stop_logs.pull_options(cur)}
 
         def option(s: StopLogSetting, r: PredictionResult) -> FieldStopLogOption:
             c = case_peaks(r)
             label = s._replace(main_blocked=False).label()
+            cleared = cur.main_blocked and not s.main_blocked
+            pulled = " · ".join(f"{n} {leg}" for n, leg in ((cur.main - s.main, "main"), (cur.aux - s.aux, "aux"))
+                                if n > 0)
             if (s.main, s.aux) == (cur.main, cur.aux):
-                caption, detail = "Leave", label
+                caption, detail = ("Clear", "main debris") if cleared else ("Leave", label)
+            elif (s.main, s.aux) not in pulls:   # the EAP's emergency step: every removable log out
+                caption, detail = "Pull all", "clear main" if cleared else pulled
             else:
-                pulled = [f"{n} {leg}" for n, leg in ((cur.main - s.main, "main"), (cur.aux - s.aux, "aux")) if n > 0]
-                caption, detail = "Pull", " · ".join(pulled)
-            return FieldStopLogOption(main=s.main, aux=s.aux, label=label, caption=caption,
-                                      detail=detail, dry_ft=c["dry"], middle_ft=c["middle"],
-                                      wet_ft=c["wet"], pct=level_pcts(r, bundle, art))
+                caption, detail = ("Clear", f"+ {pulled}") if cleared else ("Pull", pulled)
+            pct = level_pcts(r, bundle, art)
+            known = [lv for lv in levels if pct[lv.key] is not None] or [by_key["overtop"]]
+            worst = next((lv for lv in reversed(known) if pct[lv.key]), known[0])
+            return FieldStopLogOption(main=s.main, aux=s.aux, main_blocked=s.main_blocked, label=label,
+                                      caption=caption, detail=detail, dry_ft=c["dry"], middle_ft=c["middle"],
+                                      wet_ft=c["wet"], pct=pct, chance_key=worst.key,
+                                      chance_label=worst.label, chance_pct=pct[worst.key] or 0)
 
-        stop_options = [option(s, r) for s, r in [(cur, result), *options]]
-        if any(o.pct != pcts or abs(_moved(o.middle_ft, cases["middle"])) >= _MIDDLE_MOVE_FT
-               for o in stop_options[1:]):
+        # The levels at stake, worst first: a chance of reaching them, and not reached already.
+        tiers = [lv.key for lv in reversed(levels) if lv.pct and not lv.reached]
+        stop_options = pick_stop_log_options([option(s, r) for s, r in [(cur, result), *options]], tiers)
+        if len(stop_options) > 1:
             stop_logs = FieldStopLogs(main=cur.main, aux=cur.aux, main_blocked=cur.main_blocked,
                                       label=cur._replace(main_blocked=False).label(),
                                       is_default=bundle.stop_logs_is_default,

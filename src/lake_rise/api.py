@@ -624,7 +624,7 @@ def create_app(art: Artifact | None = None) -> FastAPI:
                 has_forecast = bool(result.ensemble_peaks_ft
                                     or any(s.hourly_in for s in bundle.forecast_scenarios))
                 options = ([(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
-                            for s in art.stop_logs.pull_options(bundle.stop_logs)]
+                            for s in art.stop_logs.what_if_options(bundle.stop_logs)]
                            if has_forecast else [])
                 # The filter's rate (P10) once it has run 2 h past any stop-log cut; else the
                 # 30-min median's hour-on-hour change.

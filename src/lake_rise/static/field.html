@@ -464,33 +464,64 @@ function actionsHtml(d) {
   return `<section class="card" data-testid="actions" aria-label="Do now">${s}</section>`;
 }
 
+// One option's dry-to-wet bar, split where it crosses a level's line: the part above each line
+// takes that level's colour (EAP 1 amber up to the bridge's red), the part below EAP 1 water blue.
+function optionBar(o, i, cx, y, levels) {
+  const lo = o.dry_ft, hi = Math.max(o.wet_ft, lo + 2 / (y(0) - y(1)));   // at least 2 px tall
+  const x = (cx - 10).toFixed(1), h = Math.max(2, y(lo) - y(hi));
+  const cuts = levels.filter(lv => lv.stick_ft > lo && lv.stick_ft < hi);
+  const below = [...levels].reverse().find(lv => lv.stick_ft <= lo);   // the level the bar starts above
+  let segs = '', from = lo, key = below ? below.key : null;
+  for (const edge of [...cuts.map(lv => [lv.stick_ft, lv.key]), [hi, null]]) {
+    const [to, next] = edge;
+    segs += `<rect data-testid="bar-segment" data-level="${key || 'none'}" x="${x}" y="${y(to).toFixed(1)}" width="20" height="${Math.max(0, y(from) - y(to)).toFixed(1)}" `
+      + (key ? `class="z-${key}" fill-opacity="0.8"/>` : `class="f-water" fill-opacity="0.45"/>`);
+    from = to; key = next;
+  }
+  return `<clipPath id="sl-bar-${i}"><rect x="${x}" y="${(y(lo) - h).toFixed(1)}" width="20" height="${h.toFixed(1)}" rx="4"/></clipPath>`
+    + `<g data-testid="option-bar" clip-path="url(#sl-bar-${i})">${segs}</g>`;
+}
+
 function stopLogsHtml(d) {
   const sl = d.stop_logs;
   if (!sl) return '';
   const L = byKey(d.levels), opts = sl.options, n = opts.length;
-  const top = Math.max(...opts.map(o => o.wet_ft), L.early_warning.stick_ft) + 0.15;
+  // Tall enough for the warning line and every level a bar names under it ("22% EAP 2"), so
+  // each named level's line is on the chart.
+  const named = opts.filter(o => o.chance_pct > 0).map(o => L[o.chance_key].stick_ft);
+  const top = Math.max(...opts.map(o => o.wet_ft), L.early_warning.stick_ft, ...named) + 0.15;
   const bot = Math.min(...opts.map(o => o.dry_ft)) - 0.15;
-  // Zone labels in a left gutter; the right margin leaves room for the last middle label.
-  // shortcut: past 4 options the middle labels crowd; fine for the 0-3 logs the dam takes.
-  const W = 334, G = 72, col = (W - G - 28) / n, y = v => 16 + (top - v) / (top - bot) * 192;
-  // The options stop at the pull sequence's floor (the main keeps its two 3.5-in logs), so none is "pull all".
+  // Zone labels in a left gutter; the right margin leaves room for the last middle label. Each
+  // option gets at least 62 units, so five (a blocked main in summer) widen the chart a little.
+  const G = 72, col = Math.max((334 - G - 28) / n, 62), W = G + 28 + col * n;
+  const y = v => 16 + (top - v) / (top - bot) * 192;
   const caption = o => `${o.caption} ${o.detail}`;
+  // Each bar's chance of the worst level it could still reach (the server picks the level).
+  const pctText = o => `${o.chance_pct}%`;
+  // The detail on up to two lines, split at its " · " ("1 main" over "1 aux"), else at its
+  // first space once it is too long for a column ("main" over "debris").
+  const detail = (o, cx) => {
+    const t = o.detail, dot = t.indexOf(' · '), sp = t.indexOf(' ');
+    const lines = dot >= 0 ? [t.slice(0, dot), t.slice(dot + 3)]
+                : t.length > 8 && sp > 0 ? [t.slice(0, sp), t.slice(sp + 1)] : [t];
+    return lines.map((t, k) => `<tspan x="${cx.toFixed(1)}" dy="${k ? 12 : 0}">${esc(t)}</tspan>`).join('');
+  };
   let s = zones(L, y, 0, W, top, bot) + zoneLabels(d.levels, y, 4, W - 4, 208, top, bot);
   opts.forEach((o, i) => {
     const cx = G + col * (i + 0.5), ym = y(o.middle_ft);
-    s += `<rect data-testid="option-bar" x="${(cx - 10).toFixed(1)}" y="${y(o.wet_ft).toFixed(1)}" width="20" height="${Math.max(2, y(o.dry_ft) - y(o.wet_ft)).toFixed(1)}" rx="4" class="f-water" fill-opacity="0.45"/>`;
+    s += optionBar(o, i, cx, y, d.levels);
     s += `<line class="s-text" x1="${(cx - 12).toFixed(1)}" y1="${ym.toFixed(1)}" x2="${(cx + 12).toFixed(1)}" y2="${ym.toFixed(1)}" stroke-width="3"/>`;
     s += `<text class="t-text halo" x="${(cx + 14).toFixed(1)}" y="${(ym + 4).toFixed(1)}" font-size="12" font-weight="700">${f2(o.middle_ft)}</text>`;
     s += `<text data-testid="option-caption" class="t-text" x="${cx.toFixed(1)}" y="230" font-size="14" font-weight="700" text-anchor="middle">${esc(o.caption)}</text>`;
-    s += `<text data-testid="option-detail" class="t-muted" x="${cx.toFixed(1)}" y="245" font-size="11" text-anchor="middle">${esc(o.detail)}</text>`;
-    s += `<text class="t-text" x="${cx.toFixed(1)}" y="268" font-size="18" font-weight="800" text-anchor="middle">${o.pct.overtop}%</text>`;
-    s += `<text class="t-muted" x="${cx.toFixed(1)}" y="284" font-size="11" text-anchor="middle">overtop</text>`;
+    s += `<text data-testid="option-detail" class="t-muted" x="${cx.toFixed(1)}" y="245" font-size="11" text-anchor="middle">${detail(o, cx)}</text>`;
+    s += `<text data-testid="option-chance" class="t-text" x="${cx.toFixed(1)}" y="278" font-size="18" font-weight="800" text-anchor="middle">${pctText(o)}</text>`;
+    s += `<text class="t-muted" x="${cx.toFixed(1)}" y="294" font-size="11" text-anchor="middle">${esc(o.chance_label)}</text>`;
   });
   const label = '3-day peak range by option. '
-    + opts.map(o => `${caption(o)}: ${f2(o.dry_ft)} to ${f2(o.wet_ft)} ft, middle ${f2(o.middle_ft)}, overtop ${o.pct.overtop}%.`).join(' ');
+    + opts.map(o => `${caption(o)}: ${f2(o.dry_ft)} to ${f2(o.wet_ft)} ft, middle ${f2(o.middle_ft)}, ${o.chance_label} ${pctText(o)}.`).join(' ');
   return `<section class="card" data-testid="stop-logs" aria-label="Stop logs">`
     + `<div class="sl-h">Stop logs: ${esc(sl.label)}${sl.is_default ? ' (default)' : ''}${sl.main_blocked ? ' · main blocked' : ''}</div>`
-    + `<svg class="chart" viewBox="0 0 ${W} 290" role="img" aria-label="${esc(label)}">${s}</svg></section>`;
+    + `<svg class="chart" viewBox="0 0 ${W.toFixed(0)} 300" role="img" aria-label="${esc(label)}">${s}</svg></section>`;
 }
 
 

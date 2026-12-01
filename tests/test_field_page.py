@@ -157,7 +157,7 @@ def _previous(art, bundle, *, middle_by_ft, overtop_pct):
 
 def _options(art, bundle):
     return [(s, predict(bundle.model_copy(update={"stop_logs": s}), art))
-            for s in art.stop_logs.pull_options(bundle.stop_logs)]
+            for s in art.stop_logs.what_if_options(bundle.stop_logs)]
 
 
 WATCH_STORM = [_storm(8.0)] * 11 + [_storm(4.0)] * 10 + [_storm(0.0)] * 29
@@ -383,11 +383,22 @@ def test_watch_with_change_shows_the_was_line_faster_actions_next_level_and_stop
     assert page.get_by_test_id("next-level").inner_text() == "At 2.30 ft"   # Emergency Level 1
     stop_logs = page.get_by_test_id("stop-logs")
     assert stop_logs.inner_text().startswith("Stop logs: main 3 · aux 2")
-    assert stop_logs.get_by_test_id("option-bar").count() == len(summary.stop_logs.options) == 3
+    # The gentlest pull already clears overtopping, the worst level at stake; nothing clears EAP 2.
+    assert stop_logs.get_by_test_id("option-bar").count() == len(summary.stop_logs.options) == 2
     captions = [t.text_content() for t in stop_logs.get_by_test_id("option-caption").all()]
-    details = [t.text_content() for t in stop_logs.get_by_test_id("option-detail").all()]
-    assert captions == ["Leave", "Pull", "Pull"]
-    assert details == ["main 3 · aux 2", "1 main · 1 aux", "1 main · 2 aux"]
+    # Each detail wraps at its " · " onto a second line.
+    details = [[ln.text_content() for ln in t.locator("tspan").all()]
+               for t in stop_logs.get_by_test_id("option-detail").all()]
+    assert captions == ["Leave", "Pull"]
+    assert details == [["main 3", "aux 2"], ["1 main", "1 aux"]]
+    # Each bar is coloured by the levels it crosses: water blue below EAP 1, then each level's colour.
+    segments = [[seg.get_attribute("data-level") for seg in bar.get_by_test_id("bar-segment").all()]
+                for bar in stop_logs.get_by_test_id("option-bar").all()]
+    assert segments == [["none", "eap1", "early_warning", "eap2", "overtop"],   # 0.78 to 4.15 ft
+                        ["none", "eap1", "early_warning", "eap2"]]              # 0.78 to 3.79 ft
+    # Each bar's worst level still in reach: pulling takes overtopping off the table, not EAP 2.
+    assert [t.text_content() for t in stop_logs.get_by_test_id("option-chance").all()] == ["22%", "22%"]
+    assert [o.chance_label for o in summary.stop_logs.options] == ["Overtop", "EAP 2"]
 
 
 def test_stop_logs_header_marks_the_default_and_a_blocked_main(show, art, cfg):
@@ -397,6 +408,13 @@ def test_stop_logs_header_marks_the_default_and_a_blocked_main(show, art, cfg):
     page = show("stop-logs-blocked", summary.model_dump_json())
     header = page.get_by_test_id("stop-logs").inner_text().splitlines()[0]
     assert header == "Stop logs: main 3 · aux 2 (default) · main blocked"
+    captions = [t.text_content() for t in page.get_by_test_id("option-caption").all()]
+    # Clearing the main clears the bridge level, clearing it and pulling clears overtopping.
+    assert captions == ["Leave", "Pull", "Clear", "Clear"]
+    assert [[ln.text_content() for ln in t.locator("tspan").all()]
+            for t in page.get_by_test_id("option-detail").all()][2:] == [["main", "debris"], ["+ 1 main", "1 aux"]]
+    assert [(o.chance_label, o.chance_pct) for o in summary.stop_logs.options] == [
+        ("Bridge", 22), ("Bridge", 22), ("Overtop", 22), ("EAP 2", 22)]
     assert page.get_by_test_id("actions").inner_text().index("Clear the main spillway") < \
         page.get_by_test_id("actions").inner_text().index("Pull 1 main + 2 aux logs")
     page.get_by_test_id("details").click()
@@ -418,7 +436,7 @@ def test_stop_logs_hidden_when_pulling_changes_nothing(show, art, cfg):
     bundle = _bundle(WATCH_STORM)
     result = predict(bundle, art)
     summary = _summary(art, cfg, bundle, result=result,
-                       options=[(s, result) for s in art.stop_logs.pull_options(bundle.stop_logs)])
+                       options=[(s, result) for s in art.stop_logs.what_if_options(bundle.stop_logs)])
     page = show("stop-logs-unchanged", summary.model_dump_json())
     assert page.get_by_test_id("actions").is_visible()
     assert page.get_by_test_id("stop-logs").count() == 0
@@ -790,3 +808,18 @@ def test_a_refresh_keeps_each_details_section_open_or_closed(show, watch):
     assert page.get_by_test_id("sec-factors").get_attribute("aria-expanded") == "false"
     assert page.get_by_test_id("sec-rain").get_attribute("aria-expanded") == "true"
     assert page.get_by_test_id("sec-cases").get_attribute("aria-expanded") == "false"
+
+
+def test_stop_log_card_draws_the_line_of_every_level_a_bar_names(show, art, cfg):
+    # Two extreme forecasts give a small chance of levels far above the bars' ranges.
+    bundle = _bundle([_storm(1.5)] * 48 + [_storm(12.0)] * 2)
+    summary = _summary(art, cfg, bundle, options=_options(art, bundle))
+    named = {o.chance_key for o in summary.stop_logs.options if o.chance_pct > 0}
+    assert {"overtop", "bridge"} & named
+    assert max(o.wet_ft for o in summary.stop_logs.options) < min(
+        lv.stick_ft for lv in summary.levels if lv.key in named) - 0.15   # out of the bars' range
+    page = show("stop-logs-named-levels", summary.model_dump_json())
+    card = page.get_by_test_id("stop-logs")
+    drawn = {c.split("z-")[1].split()[0] for c in
+             (z.get_attribute("class") for z in card.get_by_test_id("zone-label").all())}
+    assert named <= drawn

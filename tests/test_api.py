@@ -1159,24 +1159,36 @@ def test_field_includes_stop_log_options_when_pulling_changes_a_percentage(field
     stop_logs = body["stop_logs"]
     assert stop_logs is not None and (stop_logs["main"], stop_logs["aux"]) == (3, 2)
     current = StopLogSetting(3, 2)
-    assert [(o["main"], o["aux"]) for o in stop_logs["options"]] == [
-        (3, 2), *[(s.main, s.aux) for s in art.stop_logs.pull_options(current)]]
+    # Nothing clears the bridge level, so: the gentlest pull, and pulling all (its least chance).
     assert [(o["caption"], o["detail"]) for o in stop_logs["options"]] == [
-        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull", "1 main · 2 aux")]
+        ("Leave", "main 3 · aux 2"), ("Pull", "1 main · 1 aux"), ("Pull all", "3 main · 2 aux")]
+    assert {o["chance_label"] for o in stop_logs["options"]} == {"Bridge"}   # a chance of it on every bar
 
 
 def test_field_options_follow_the_pull_sequence_from_an_off_sequence_setting(field, art):
     field.source.bundle = _wet_bundle().model_copy(update={"stop_logs": StopLogSetting(3, 1)})
     options = field.get().json()["stop_logs"]["options"]
-    assert [(o["main"], o["aux"]) for o in options] == [(3, 1), (2, 1), (2, 0)]
-    assert [o["detail"] for o in options] == ["main 3 · aux 1", "1 main", "1 main · 1 aux"]
+    assert [(o["main"], o["aux"]) for o in options] == [(3, 1), (2, 1), (0, 0)]
+    assert [o["detail"] for o in options] == ["main 3 · aux 1", "1 main", "3 main · 1 aux"]
 
 
-def test_field_shows_no_options_at_the_pull_sequences_floor(field):
+def test_field_shows_only_the_emergency_step_at_the_pull_sequences_floor(field):
     field.source.bundle = _wet_bundle().model_copy(update={"stop_logs": StopLogSetting(2, 0)})
     body = field.get().json()
-    assert body["stop_logs"] is None
+    assert [(o["caption"], o["detail"]) for o in body["stop_logs"]["options"]] == [
+        ("Leave", "main 2 · aux 0"), ("Pull all", "2 main")]
     assert "logs_out" in [a["id"] for a in body["actions"]]
+
+
+def test_field_compares_clearing_a_blocked_main(field):
+    field.source.bundle = _wet_bundle().model_copy(update={"stop_logs": StopLogSetting(2, 1, True)})
+    sl = field.get().json()["stop_logs"]
+    assert sl["main_blocked"] is True
+    assert [(o["main"], o["aux"], o["main_blocked"], o["caption"], o["detail"]) for o in sl["options"]] == [
+        (2, 1, True, "Leave", "main 2 · aux 1"), (2, 0, True, "Pull", "1 aux"),
+        (2, 1, False, "Clear", "main debris"), (0, 0, False, "Pull all", "clear main")]
+    leave, _, clear, _ = sl["options"]
+    assert clear["middle_ft"] < leave["middle_ft"]   # a working main lowers the peak
 
 
 def test_field_includes_a_change_against_a_logged_record(field, art):
